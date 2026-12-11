@@ -7,7 +7,7 @@ import 'package:go_router/go_router.dart';
 import '../attendance/data/attendance_tracking_service.dart';
 import '../attendance/presentation/location_setup_screen.dart';
 import '../../core/security/token_store.dart';
-import '../../core/widgets/kiosk_icon.dart';
+import '../../core/widgets/loacker_page.dart';
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
 /// navigator and screen state while the user switches between sections.
@@ -42,37 +42,138 @@ class _PromoterNavigationState extends State<PromoterNavigation> {
     final selectedIndex = widget.navigationShell.currentIndex;
     return Scaffold(
       body: widget.navigationShell,
-      bottomNavigationBar: NavigationBar(
+      bottomNavigationBar: PromoterBottomBar(
         selectedIndex: selectedIndex,
-        onDestinationSelected:
+        onSelected:
             (index) => widget.navigationShell.goBranch(
               index,
-              // Selecting the current tab returns to its root screen.
               initialLocation: index == selectedIndex,
             ),
-        destinations: const [
-          NavigationDestination(
-            icon: KioskIcon('cart', color: Color(0xFF64748B)),
-            selectedIcon: KioskIcon('cart', color: Color(0xFF1157B1)),
-            label: 'Sales',
-          ),
-          NavigationDestination(
-            icon: KioskIcon('history', color: Color(0xFF64748B)),
-            selectedIcon: KioskIcon('history', color: Color(0xFF1157B1)),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.inventory_2_outlined, color: Color(0xFF64748B)),
-            selectedIcon: Icon(Icons.inventory_2, color: Color(0xFF1157B1)),
-            label: 'Products',
-          ),
-          NavigationDestination(
-            icon: KioskIcon('employee', color: Color(0xFF64748B)),
-            selectedIcon: KioskIcon('employee', color: Color(0xFF1157B1)),
-            label: 'Profile',
-          ),
-        ],
       ),
     );
   }
+}
+
+class PromoterBottomBar extends StatelessWidget {
+  const PromoterBottomBar({
+    super.key,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: const BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.vertical(top: Radius.circular(23)),
+      border: Border.fromBorderSide(BorderSide(color: Color(0xFFEDE8E8))),
+      boxShadow: [
+        BoxShadow(
+          color: Color(0x05000000),
+          blurRadius: 8,
+          offset: Offset(0, -2),
+        ),
+      ],
+    ),
+    child: ClipRRect(
+      borderRadius: const BorderRadius.vertical(top: Radius.circular(23)),
+      child: Material(
+        color: Colors.white,
+        child: SafeArea(
+          top: false,
+          child: Padding(
+            padding: EdgeInsets.fromLTRB(
+              5,
+              MediaQuery.sizeOf(context).height < 500 ? 4 : 6,
+              5,
+              MediaQuery.sizeOf(context).height < 500 ? 6 : 8,
+            ),
+            child: Row(
+              children: List.generate(4, (index) {
+                const labels = ['Sales', 'History', 'Products', 'Profile'];
+                const icons = [
+                  Icons.shopping_cart_outlined,
+                  Icons.assignment_outlined,
+                  Icons.inventory_2_outlined,
+                  Icons.person_outline,
+                ];
+                final selected = selectedIndex == index;
+                return Expanded(
+                  child: Semantics(
+                    selected: selected,
+                    button: true,
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(18),
+                      onTap: () => onSelected(index),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 3,
+                          vertical: 2,
+                        ),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              height:
+                                  MediaQuery.sizeOf(context).height < 500
+                                      ? 26
+                                      : 32,
+                              width: 83,
+                              decoration: BoxDecoration(
+                                color:
+                                    selected
+                                        ? loackerBlush
+                                        : Colors.transparent,
+                                borderRadius: BorderRadius.circular(22),
+                              ),
+                              child:
+                                  selected && index == 2
+                                      ? const Center(
+                                        child: LoackerBoxIcon(size: 24),
+                                      )
+                                      : Icon(
+                                        icons[index],
+                                        color:
+                                            selected
+                                                ? loackerAccent
+                                                : const Color(0xFF454B62),
+                                        size:
+                                            MediaQuery.sizeOf(context).height <
+                                                    500
+                                                ? 22
+                                                : 24,
+                                      ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              labels[index],
+                              style: TextStyle(
+                                color:
+                                    selected ? loackerAccent : loackerPageInk,
+                                fontSize:
+                                    MediaQuery.sizeOf(context).height < 500
+                                        ? 11
+                                        : 12,
+                                fontWeight:
+                                    selected
+                                        ? FontWeight.w700
+                                        : FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              }),
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

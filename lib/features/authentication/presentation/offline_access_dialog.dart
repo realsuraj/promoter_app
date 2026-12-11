@@ -103,6 +103,9 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    scrollable: true,
+    insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+    actionsPadding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
     title: const Text('Offline Access'),
     content: SizedBox(
       width: 400,
@@ -116,9 +119,18 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 10,
+                ),
+              ),
               onPressed: _working ? null : _pick,
               icon: const Icon(Icons.file_open_outlined),
-              label: const Text('Import candidate CSV'),
+              label: const Text(
+                'Import candidate CSV',
+                textAlign: TextAlign.center,
+              ),
             ),
             if (_filename != null)
               Padding(

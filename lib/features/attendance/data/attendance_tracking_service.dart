@@ -83,21 +83,31 @@ class AttendanceTrackingService {
       final cached = await (await _queue).localProfile(ownerId);
       if (cached == null)
         throw StateError('No local promoter profile is available.');
-      profile = PromoterProfile.fromJson(cached);
+      profile = await _withLocalTargetLocation(
+        ownerId,
+        PromoterProfile.fromJson(cached),
+      );
       shiftEnd = _localShiftEnd(profile, now);
     } else {
-      profile = await _api.getPromoterProfile();
+      profile = await _withLocalTargetLocation(
+        ownerId,
+        await _api.getPromoterProfile(),
+      );
       shiftEnd =
           profile.trackingAuthorized
               ? profile.trackingAuthorizedUntil?.toLocal()
-              : null;
+              : _localShiftEnd(profile, now);
     }
-    if (!profile.hasLocationAndShift ||
-        !profile.hasGeofence ||
-        shiftEnd == null) {
+    if (!profile.hasLocationAndShift) {
+      throw StateError('Ask your administrator to assign a kiosk and shift.');
+    }
+    if (!profile.hasGeofence) {
       throw StateError(
-        'Punch in is available only during your assigned shift after your kiosk is configured.',
+        'Set the kiosk coordinates from the Sales screen before punching in.',
       );
+    }
+    if (shiftEnd == null) {
+      throw StateError('Punch in is available during your assigned shift.');
     }
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw StateError('Turn on GPS before punching in.');
@@ -109,7 +119,18 @@ class AttendanceTrackingService {
     }
 
     final punchedAt = DateTime.now().toUtc();
-    await _tokens.savePunchIn(punchedAt, shiftEnd);
+    final queue = await _queue;
+    var presenceId = await queue.openPresenceId(ownerId);
+    if (presenceId == null) {
+      final newPresenceId = const Uuid().v4();
+      try {
+        await queue.checkIn(ownerId, newPresenceId);
+        presenceId = newPresenceId;
+      } catch (_) {
+        // Punching in still works if this account has no import grant yet.
+      }
+    }
+    await _tokens.savePunchIn(punchedAt, shiftEnd, presenceId: presenceId);
     await start();
     try {
       final position = await Geolocator.getCurrentPosition(
@@ -122,8 +143,20 @@ class AttendanceTrackingService {
   }
 
   Future<void> punchOut() async {
-    await stop();
-    await _tokens.clearPunchIn();
+    try {
+      await stop();
+      final ownerId = await _tokens.userId();
+      final presenceId = await _tokens.punchedPresenceId();
+      if (ownerId != null && presenceId != null) {
+        try {
+          await (await _queue).checkOut(ownerId, presenceId);
+        } catch (_) {
+          // The local presence may already have been closed on this device.
+        }
+      }
+    } finally {
+      await _tokens.clearPunchIn();
+    }
   }
 
   Future<void> stop() async {
@@ -155,7 +188,10 @@ class AttendanceTrackingService {
           await _stopPositionStream();
           return;
         }
-        profile = PromoterProfile.fromJson(cached);
+        profile = await _withLocalTargetLocation(
+          ownerId,
+          PromoterProfile.fromJson(cached),
+        );
         final savedShiftEnd = await _tokens.punchedInShiftEnd();
         authorizedUntil =
             savedShiftEnd != null &&
@@ -169,11 +205,14 @@ class AttendanceTrackingService {
           // Retry the durable queue on the next authorization refresh.
         }
         // The server schedule is the source of truth for online tracking.
-        profile = await _api.getPromoterProfile();
+        profile = await _withLocalTargetLocation(
+          ownerId,
+          await _api.getPromoterProfile(),
+        );
         authorizedUntil =
             profile.trackingAuthorized
                 ? profile.trackingAuthorizedUntil?.toLocal()
-                : null;
+                : _localShiftEnd(profile, now);
       }
       if (!profile.hasLocationAndShift ||
           !profile.hasGeofence ||
@@ -262,6 +301,31 @@ class AttendanceTrackingService {
     );
   }
 
+  Future<PromoterProfile> _withLocalTargetLocation(
+    String ownerId,
+    PromoterProfile profile,
+  ) async {
+    if (profile.hasGeofence) return profile;
+    final target = await (await _queue).readSnapshot(
+      ownerId,
+      'target_location',
+    );
+    if (target is! Map || target['locationId'] != profile.locationId) {
+      return profile;
+    }
+    final latitude = (target['latitude'] as num?)?.toDouble();
+    final longitude = (target['longitude'] as num?)?.toDouble();
+    if (latitude == null || longitude == null) return profile;
+    return PromoterProfile.fromJson({
+      ...profile.toJson(),
+      'latitude': latitude,
+      'longitude': longitude,
+      'geofenceRadiusMeters':
+          (target['allowedDistanceMeters'] as num?)?.toDouble() ??
+          profile.geofenceRadiusMeters,
+    });
+  }
+
   Future<void> _recordPosition(Position position) async {
     if (_recordingPosition || _authorizationTimer == null) return;
     _recordingPosition = true;
@@ -319,7 +383,7 @@ class AttendanceTrackingService {
   }
 
   DateTime? _localShiftEnd(PromoterProfile profile, DateTime now) {
-    if (!profile.hasLocationAndShift || !profile.hasGeofence) return null;
+    if (!profile.hasLocationAndShift) return null;
     final startParts = (profile.shiftStartsAt ?? '09:00').split(':');
     final endParts = (profile.shiftEndsAt ?? '17:00').split(':');
     final start = Duration(

@@ -54,6 +54,7 @@ class OfflineAccessService {
               'sku': product.sku,
               'sellingPrice': product.price,
               'availableQuantity': product.availableQuantity,
+              'imageUrl': product.imageUrl ?? '',
             },
           )
           .toList(),

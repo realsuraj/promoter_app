@@ -27,6 +27,7 @@ class SalesCsvExport {
 
   static String encode(Map<String, Object?> snapshot) {
     final ownerId = snapshot['ownerId']! as String;
+    final targetLocation = snapshot['targetLocation'];
     final rows = <List<Object?>>[columns];
     for (final raw in snapshot['sales']! as List) {
       final sale = raw as Map;
@@ -61,6 +62,7 @@ class SalesCsvExport {
             'locationName': record['location_name'],
             'checkedInAtUtc': record['checked_in_at'],
             'checkedOutAtUtc': record['checked_out_at'],
+            if (targetLocation is Map) 'targetLocation': targetLocation,
           }),
         }),
       );
@@ -73,6 +75,8 @@ class SalesCsvExport {
           'owner_id': ownerId,
           'access_id': event['accessId'],
           'event_id': event['eventId'],
+          if (targetLocation is Map)
+            'presence_json': jsonEncode({'targetLocation': targetLocation}),
           'captured_at_utc': event['capturedAt'],
           'latitude': event['latitude'],
           'longitude': event['longitude'],

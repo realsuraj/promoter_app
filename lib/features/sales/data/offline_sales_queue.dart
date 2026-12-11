@@ -103,7 +103,7 @@ class OfflineSalesQueue {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 10,
+      version: 11,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE queued_sales (
@@ -135,6 +135,7 @@ class OfflineSalesQueue {
             sku TEXT NOT NULL,
             price REAL NOT NULL,
             available_quantity INTEGER NOT NULL,
+            image_url TEXT,
             PRIMARY KEY (owner_id, product_id)
           )
         ''');
@@ -171,9 +172,17 @@ class OfflineSalesQueue {
       CREATE TABLE IF NOT EXISTS catalog_products (
         owner_id TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL,
         sku TEXT NOT NULL, price REAL NOT NULL, available_quantity INTEGER NOT NULL,
+        image_url TEXT,
         PRIMARY KEY (owner_id, product_id)
       )
     ''');
+    final catalogColumns =
+        (await db.rawQuery('PRAGMA table_info(catalog_products)'))
+            .map((row) => row['name'] as String)
+            .toSet();
+    if (!catalogColumns.contains('image_url')) {
+      await db.execute('ALTER TABLE catalog_products ADD COLUMN image_url TEXT');
+    }
     await _createLocationEventTables(db);
     await _createOfflineAccessTable(db);
     await _createLocalProductsTable(db);
@@ -324,6 +333,7 @@ class OfflineSalesQueue {
           'sku': product['sku'],
           'price': product['sellingPrice'],
           'available_quantity': available < 0 ? 0 : available,
+          'image_url': product['imageUrl'],
         });
       }
       final savedAt = DateTime.now().toUtc().toIso8601String();
@@ -363,6 +373,17 @@ class OfflineSalesQueue {
         orderBy: 'checked_in_at DESC',
       );
 
+  Future<String?> openPresenceId(String ownerId) async {
+    final rows = await _database.query(
+      'local_presence',
+      columns: ['presence_id'],
+      where: 'owner_id = ? AND checked_out_at IS NULL',
+      whereArgs: [ownerId],
+      limit: 1,
+    );
+    return rows.isEmpty ? null : rows.first['presence_id']! as String;
+  }
+
   Future<void> checkIn(String ownerId, String presenceId) async {
     await _database.transaction((transaction) async {
       final grants = await transaction.query(
@@ -375,8 +396,27 @@ class OfflineSalesQueue {
         where: 'owner_id = ?',
         whereArgs: [ownerId],
       );
-      if (grants.isEmpty || profiles.isEmpty)
+      if (grants.isEmpty)
         throw StateError('Import an administrator access file first.');
+      Map profile;
+      if (profiles.isNotEmpty) {
+        profile = {
+          'locationId': profiles.single['location_id'],
+          'locationName': profiles.single['location_name'],
+        };
+      } else {
+        final profileSnapshots = await transaction.query(
+          'local_snapshots',
+          where: 'owner_id = ? AND data_key = ?',
+          whereArgs: [ownerId, 'promoter_profile'],
+          limit: 1,
+        );
+        if (profileSnapshots.isEmpty) {
+          throw StateError('Import an administrator access file first.');
+        }
+        profile =
+            jsonDecode(profileSnapshots.single['value_json']! as String) as Map;
+      }
       final open = await transaction.query(
         'local_presence',
         where: 'owner_id = ? AND checked_out_at IS NULL',
@@ -389,8 +429,8 @@ class OfflineSalesQueue {
         'presence_id': presenceId,
         'owner_id': ownerId,
         'access_id': grant['accessId'],
-        'location_id': profiles.single['location_id'],
-        'location_name': profiles.single['location_name'],
+        'location_id': profile['locationId'],
+        'location_name': profile['locationName'],
         'checked_in_at': DateTime.now().toUtc().toIso8601String(),
       });
     });
@@ -609,9 +649,10 @@ class OfflineSalesQueue {
           await transaction.update(
             'queued_sales',
             {
-              'created_at': DateTime.parse(
-                sale['createdAt']! as String,
-              ).toUtc().toIso8601String(),
+              'created_at':
+                  DateTime.parse(
+                    sale['createdAt']! as String,
+                  ).toUtc().toIso8601String(),
             },
             where: 'owner_id = ? AND server_transaction_id = ?',
             whereArgs: [ownerId, transactionId],
@@ -730,6 +771,7 @@ class OfflineSalesQueue {
           'sku': product['sku'],
           'price': product['sellingPrice'],
           'available_quantity': product['availableQuantity'],
+          'image_url': product['imageUrl'],
         });
       }
       await batch.commit(noResult: true);

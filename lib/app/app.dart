@@ -2,6 +2,7 @@
 
 import 'package:flutter/material.dart';
 import 'dart:async';
+import '../core/widgets/loacker_brand.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
@@ -19,11 +20,11 @@ import '../features/sales/presentation/products_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/navigation/promoter_navigation.dart';
 
-const _navy = Color(0xFF103661);
-const _blue = Color(0xFF1157B1);
-const _lightBlue = Color(0xFFDCEBFF);
-const _text = Color(0xFF13243A);
-const _border = Color(0xFFD6E0ED);
+const _navy = Color(0xFF192134);
+const _blue = Color(0xFFC91622);
+const _lightBlue = Color(0xFFFFE5E0);
+const _text = Color(0xFF192134);
+const _border = Color(0xFFEADBD5);
 
 class PromoterApp extends StatefulWidget {
   const PromoterApp({super.key});
@@ -72,10 +73,7 @@ class _PromoterAppState extends State<PromoterApp> {
         return null;
       },
       routes: [
-        GoRoute(
-          path: '/',
-          builder: (context, state) => const _SessionLoading(),
-        ),
+        GoRoute(path: '/', builder: (context, state) => const LoackerSplash()),
         GoRoute(
           path: '/login',
           builder: (context, state) => const LoginScreen(),
@@ -181,7 +179,7 @@ class _PromoterAppState extends State<PromoterApp> {
           labelMedium: TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
         ).apply(fontFamily: 'Roboto'),
         appBarTheme: const AppBarTheme(
-          backgroundColor: _navy,
+          backgroundColor: Color(0xFFC91622),
           foregroundColor: Colors.white,
           elevation: 0,
           centerTitle: false,
@@ -261,11 +259,4 @@ class _PromoterAppState extends State<PromoterApp> {
       routerConfig: _router,
     ),
   );
-}
-
-class _SessionLoading extends StatelessWidget {
-  const _SessionLoading();
-  @override
-  Widget build(BuildContext context) =>
-      const Scaffold(body: Center(child: CircularProgressIndicator()));
 }

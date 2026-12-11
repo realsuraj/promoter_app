@@ -1,69 +1,63 @@
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
 
 class ExportPeriod {
-  const ExportPeriod.days({required this.from, required this.to})
-    : byDay = true,
-      fromMinute = 0,
-      toMinute = 1439;
+  const ExportPeriod({required this.from, required this.to});
 
-  const ExportPeriod.times({required this.fromMinute, required this.toMinute})
-    : byDay = false,
-      from = null,
-      to = null;
-
-  final bool byDay;
-  final DateTime? from;
-  final DateTime? to;
-  final int fromMinute;
-  final int toMinute;
+  final DateTime from;
+  final DateTime to;
 
   bool includes(DateTime value) {
     final local = value.toLocal();
-    if (byDay) {
-      final day = DateTime(local.year, local.month, local.day);
-      final first = DateTime(from!.year, from!.month, from!.day);
-      final last = DateTime(to!.year, to!.month, to!.day);
-      return !day.isBefore(first) && !day.isAfter(last);
-    }
-    final minute = local.hour * 60 + local.minute;
-    return fromMinute <= toMinute
-        ? minute >= fromMinute && minute <= toMinute
-        : minute >= fromMinute || minute <= toMinute;
+    return !local.isBefore(from) && !local.isAfter(to);
   }
 }
 
-Future<ExportPeriod?> showExportPeriodDialog(BuildContext context) =>
-    showDialog<ExportPeriod>(
-      context: context,
-      builder: (context) => const _ExportPeriodDialog(),
-    );
+Future<ExportPeriod?> showExportPeriodDialog(
+  BuildContext context, {
+  required String exportLabel,
+}) => showDialog<ExportPeriod>(
+  context: context,
+  builder: (context) => _ExportPeriodDialog(exportLabel: exportLabel),
+);
 
 class _ExportPeriodDialog extends StatefulWidget {
-  const _ExportPeriodDialog();
+  const _ExportPeriodDialog({required this.exportLabel});
+
+  final String exportLabel;
 
   @override
   State<_ExportPeriodDialog> createState() => _ExportPeriodDialogState();
 }
 
 class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
-  bool _byDay = true;
   DateTime _from = DateTime.now();
   DateTime _to = DateTime.now();
-  TimeOfDay _fromTime = const TimeOfDay(hour: 0, minute: 0);
-  TimeOfDay _toTime = const TimeOfDay(hour: 23, minute: 59);
   String? _error;
 
-  Future<void> _pickDate(bool from) async {
-    final current = from ? _from : _to;
-    final selected = await showDatePicker(
+  Future<void> _pickDateTime(bool isStart) async {
+    final current = isStart ? _from : _to;
+    final date = await showDatePicker(
       context: context,
       initialDate: current,
       firstDate: DateTime(2000),
       lastDate: DateTime(2100),
     );
-    if (selected == null || !mounted) return;
+    if (date == null || !mounted) return;
+    final time = await showTimePicker(
+      context: context,
+      initialTime: TimeOfDay.fromDateTime(current),
+    );
+    if (time == null || !mounted) return;
     setState(() {
-      if (from) {
+      final selected = DateTime(
+        date.year,
+        date.month,
+        date.day,
+        time.hour,
+        time.minute,
+      );
+      if (isStart) {
         _from = selected;
       } else {
         _to = selected;
@@ -72,70 +66,28 @@ class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
     });
   }
 
-  Future<void> _pickTime(bool from) async {
-    final selected = await showTimePicker(
-      context: context,
-      initialTime: from ? _fromTime : _toTime,
-    );
-    if (selected == null || !mounted) return;
-    setState(() {
-      if (from) {
-        _fromTime = selected;
-      } else {
-        _toTime = selected;
-      }
-    });
-  }
-
-  String _dateLabel(DateTime value) =>
-      '${value.day.toString().padLeft(2, '0')}/${value.month.toString().padLeft(2, '0')}/${value.year}';
+  String _label(DateTime value) =>
+      DateFormat('dd MMM yyyy, hh:mm a').format(value);
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    title: const Text('Choose export period'),
+    title: Text('Export ${widget.exportLabel.toLowerCase()}'),
     content: Column(
       mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        RadioListTile<bool>(
-          contentPadding: EdgeInsets.zero,
-          value: true,
-          groupValue: _byDay,
-          title: const Text('Day to day'),
-          subtitle: const Text('Choose a start and end date.'),
-          onChanged: (value) => setState(() => _byDay = value!),
-        ),
-        RadioListTile<bool>(
-          contentPadding: EdgeInsets.zero,
-          value: false,
-          groupValue: _byDay,
-          title: const Text('Time to time'),
-          subtitle: const Text('Apply a time of day across all dates.'),
-          onChanged: (value) => setState(() => _byDay = value!),
+        const Text('Select the start and end date and time.'),
+        const SizedBox(height: 16),
+        OutlinedButton.icon(
+          onPressed: () => _pickDateTime(true),
+          icon: const Icon(Icons.calendar_today_outlined),
+          label: Text('From  ${_label(_from)}'),
         ),
         const SizedBox(height: 8),
-        Row(
-          children: [
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _byDay ? _pickDate(true) : _pickTime(true),
-                icon: Icon(_byDay ? Icons.calendar_today : Icons.schedule),
-                label: Text(
-                  _byDay ? _dateLabel(_from) : _fromTime.format(context),
-                ),
-              ),
-            ),
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 8),
-              child: Text('to'),
-            ),
-            Expanded(
-              child: OutlinedButton.icon(
-                onPressed: () => _byDay ? _pickDate(false) : _pickTime(false),
-                icon: Icon(_byDay ? Icons.calendar_today : Icons.schedule),
-                label: Text(_byDay ? _dateLabel(_to) : _toTime.format(context)),
-              ),
-            ),
-          ],
+        OutlinedButton.icon(
+          onPressed: () => _pickDateTime(false),
+          icon: const Icon(Icons.event_outlined),
+          label: Text('To      ${_label(_to)}'),
         ),
         if (_error != null) ...[
           const SizedBox(height: 8),
@@ -153,21 +105,13 @@ class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
       ),
       FilledButton(
         onPressed: () {
-          if (_byDay && _from.isAfter(_to)) {
+          if (_from.isAfter(_to)) {
             setState(
-              () => _error = 'The end date must be on or after the start date.',
+              () => _error = 'End date and time must be after the start.',
             );
             return;
           }
-          Navigator.pop(
-            context,
-            _byDay
-                ? ExportPeriod.days(from: _from, to: _to)
-                : ExportPeriod.times(
-                  fromMinute: _fromTime.hour * 60 + _fromTime.minute,
-                  toMinute: _toTime.hour * 60 + _toTime.minute,
-                ),
-          );
+          Navigator.pop(context, ExportPeriod(from: _from, to: _to));
         },
         child: const Text('Export'),
       ),

@@ -122,6 +122,10 @@ class AccessFileCodec {
       _text(product['id'], 36);
       _text(product['sku'], 80);
       _text(product['name'], 160);
+      final imageUrl = product['imageUrl'];
+      if (imageUrl != null && imageUrl is! String) {
+        throw StateError('The access file contains an invalid product image.');
+      }
       final price = product['sellingPrice'];
       final stock = product['availableQuantity'];
       if (price is! num ||

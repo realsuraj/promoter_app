@@ -15,6 +15,7 @@ class TokenStore {
   static const _locationConsentKey = 'location_collection_consent';
   static const _punchedInAtKey = 'presence_punched_in_at';
   static const _punchedInShiftEndKey = 'presence_punched_in_shift_end';
+  static const _punchedPresenceIdKey = 'presence_punched_in_id';
   static const _offlineSessionKey = 'offline_session';
   static const _importedAccessIdKey = 'imported_access_id';
   static const _offlineUserIdKey = 'offline_user_id';
@@ -50,6 +51,8 @@ class TokenStore {
       DateTime.tryParse(
         await _storage.read(key: _punchedInShiftEndKey) ?? '',
       )?.toUtc();
+  Future<String?> punchedPresenceId() =>
+      _storage.read(key: _punchedPresenceIdKey);
   Future<bool> isPunchedInFor(DateTime shiftEnd) async {
     final punchedAt = await punchedInAt();
     final savedShiftEnd = await punchedInShiftEnd();
@@ -60,7 +63,11 @@ class TokenStore {
         savedShiftEnd.isAtSameMomentAs(shiftEnd.toUtc());
   }
 
-  Future<void> savePunchIn(DateTime punchedAt, DateTime shiftEnd) async {
+  Future<void> savePunchIn(
+    DateTime punchedAt,
+    DateTime shiftEnd, {
+    String? presenceId,
+  }) async {
     await _storage.write(
       key: _punchedInAtKey,
       value: punchedAt.toUtc().toIso8601String(),
@@ -69,11 +76,15 @@ class TokenStore {
       key: _punchedInShiftEndKey,
       value: shiftEnd.toUtc().toIso8601String(),
     );
+    if (presenceId != null) {
+      await _storage.write(key: _punchedPresenceIdKey, value: presenceId);
+    }
   }
 
   Future<void> clearPunchIn() async {
     await _storage.delete(key: _punchedInAtKey);
     await _storage.delete(key: _punchedInShiftEndKey);
+    await _storage.delete(key: _punchedPresenceIdKey);
   }
 
   Future<String> locationDeviceId() async {
@@ -132,6 +143,7 @@ class TokenStore {
     await _storage.delete(key: _locationConsentKey);
     await _storage.delete(key: _punchedInAtKey);
     await _storage.delete(key: _punchedInShiftEndKey);
+    await _storage.delete(key: _punchedPresenceIdKey);
     await _storage.delete(key: _lastLoginNameKey);
     await clearOfflineSession();
   }

@@ -15,6 +15,9 @@ import 'package:uuid/uuid.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/widgets/kiosk_icon.dart';
+import '../../../core/widgets/loacker_brand.dart';
+import '../../../core/widgets/loacker_dashboard.dart';
+import '../../../core/widgets/loacker_page.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
@@ -23,6 +26,40 @@ import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../domain/models.dart';
 import '../domain/promoter_models.dart';
 import 'products_revision.dart';
+
+class _ProductThumbnail extends StatelessWidget {
+  const _ProductThumbnail({this.imageUrl});
+  final String? imageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final uri = Uri.tryParse(imageUrl ?? '');
+    if (uri == null ||
+        !uri.hasAuthority ||
+        !['http', 'https'].contains(uri.scheme)) {
+      return const SizedBox(
+        width: 56,
+        height: 56,
+        child: Icon(Icons.inventory_2_outlined),
+      );
+    }
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: Image.network(
+        uri.toString(),
+        width: 56,
+        height: 56,
+        fit: BoxFit.cover,
+        errorBuilder:
+            (_, _, _) => const SizedBox(
+              width: 56,
+              height: 56,
+              child: Icon(Icons.broken_image_outlined),
+            ),
+      ),
+    );
+  }
+}
 
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
@@ -49,7 +86,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool _isOfflineMode = false;
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
-  Timer? _punchClock;
   bool _punchBusy = false;
   final Map<String, int> _cartQuantities = <String, int>{};
 
@@ -59,9 +95,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _api = context.read<ApiClient>();
     _tokens = context.read<TokenStore>();
     unawaited(_loadPunchState());
-    _punchClock = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted) setState(() {});
-    });
     _productsRevisionSubscription = context
         .read<ProductsRevisionCubit>()
         .stream
@@ -81,59 +114,55 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     unawaited(_loadQueuedSales());
   }
 
-  Widget _attendancePunchCard() {
+  Widget _attendancePunchCard({double tileHeight = 104}) {
     final punchedIn = _isPunchedIn;
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(12),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
           children: [
-            if (punchedIn) ...[
-              Row(
-                children: [
-                  const Icon(Icons.timer_outlined, color: Color(0xFF1157B1)),
-                  const SizedBox(width: 8),
-                  const Text('Time on shift'),
-                  const Spacer(),
-                  Text(
-                    _elapsedPunchTime,
-                    style: const TextStyle(
-                      fontSize: 20,
-                      fontWeight: FontWeight.w700,
-                      fontFamily: 'monospace',
-                    ),
-                  ),
-                ],
+            Expanded(
+              child: LoackerPunchTile(
+                height: tileHeight,
+                filled: true,
+                icon: Icons.location_on_outlined,
+                label: _punchBusy && !punchedIn ? 'Please wait...' : 'Punch In',
+                subtitle: '(Start Shift)',
+                subtitleWidget:
+                    punchedIn
+                        ? Semantics(
+                          label: 'Time on shift',
+                          child: _PunchElapsedTime(
+                            startedAt: _punchedInAt!,
+                            shiftEnd: _punchedShiftEnd!,
+                            onShiftExpired: () {
+                              if (mounted) setState(() {});
+                            },
+                            style: const TextStyle(
+                              fontSize: 13,
+                              fontWeight: FontWeight.w700,
+                              fontFamily: 'Roboto',
+                            ),
+                          ),
+                        )
+                        : null,
+                onPressed: _punchBusy || punchedIn ? null : _punchIn,
               ),
-              const SizedBox(height: 10),
-            ],
-            Row(
-              children: [
-                Expanded(
-                  child: FilledButton.icon(
-                    onPressed: _punchBusy || punchedIn ? null : _punchIn,
-                    icon: const Icon(Icons.login),
-                    label: Text(
-                      _punchBusy && !punchedIn ? 'Please wait…' : 'Punch in',
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  child: OutlinedButton.icon(
-                    onPressed: _punchBusy || !punchedIn ? null : _punchOut,
-                    icon: const Icon(Icons.logout),
-                    label: Text(
-                      _punchBusy && punchedIn ? 'Please wait…' : 'Punch out',
-                    ),
-                  ),
-                ),
-              ],
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: LoackerPunchTile(
+                height: tileHeight,
+                filled: false,
+                icon: Icons.logout_outlined,
+                label: _punchBusy && punchedIn ? 'Please wait...' : 'Punch Out',
+                subtitle: '(End Shift)',
+                onPressed: _punchBusy || !punchedIn ? null : _punchOut,
+              ),
             ),
           ],
         ),
-      ),
+      ],
     );
   }
 
@@ -160,7 +189,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _punchClock?.cancel();
     unawaited(_productsRevisionSubscription.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_connectivitySubscription.cancel());
@@ -185,16 +213,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         end != null &&
         start.isBefore(now) &&
         now.isBefore(end);
-  }
-
-  String get _elapsedPunchTime {
-    final startedAt = _punchedInAt;
-    if (startedAt == null) return '00:00:00';
-    final elapsed = DateTime.now().toUtc().difference(startedAt);
-    final hours = elapsed.inHours.toString().padLeft(2, '0');
-    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
-    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
-    return '$hours:$minutes:$seconds';
   }
 
   Future<void> _punchIn() async {
@@ -425,30 +443,27 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _exportLocalSales({bool share = false}) async {
+  Future<void> _exportLocalData(ExportDataType type) async {
     try {
-      final period = await showExportPeriodDialog(context);
+      final label = type == ExportDataType.sales ? 'sales' : 'presence';
+      final period = await showExportPeriodDialog(context, exportLabel: label);
       if (period == null) return;
       final ownerId = await _ownerId;
       if (ownerId == null) {
-        throw StateError('No local sales account is selected.');
+        throw StateError('No local account is selected.');
       }
-      if (share) {
-        await ReturnExportService.share(ownerId, period);
-      } else {
-        final saved = await ReturnExportService.download(ownerId, period);
-        if (saved && mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Export saved to the selected location.'),
-            ),
-          );
-        }
+      final saved = await ReturnExportService.download(ownerId, period, type);
+      if (saved && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('$label export saved to the selected location.'),
+          ),
+        );
       }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not export sales: $error')),
+          SnackBar(content: Text('Could not export ${type.name}: $error')),
         );
       }
     }
@@ -613,6 +628,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         'sku': product['sku'],
         'sellingPrice': product['price'],
         'availableQuantity': product['available_quantity'],
+        'imageUrl': product['image_url'],
         'localOnly': product['created_at'] != null,
       });
 
@@ -636,6 +652,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                   'sku': product.sku,
                   'sellingPrice': product.price,
                   'availableQuantity': product.availableQuantity,
+                  'imageUrl': product.imageUrl ?? '',
                 },
               )
               .toList(),
@@ -655,168 +672,305 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Sales Entry'),
-        actions: [
-          IconButton(
-            tooltip: 'Download sales & presence',
-            onPressed: _exportLocalSales,
-            icon: const Icon(Icons.file_download_outlined),
-          ),
-          IconButton(
-            tooltip: 'Share sales & presence',
-            onPressed: () => _exportLocalSales(share: true),
-            icon: const Icon(Icons.share_outlined),
-          ),
-          IconButton(
-            tooltip: 'Refresh',
-            onPressed: () {
-              setState(_refresh);
-              unawaited(_syncQueuedSales());
-            },
-            icon: const KioskIcon('refresh', color: Colors.white),
-          ),
-          IconButton(
-            tooltip: 'Sign out',
-            onPressed: () => context.read<AuthCubit>().logout(),
-            icon: const KioskIcon('logout', color: Colors.white),
-          ),
-        ],
-      ),
-      body: RefreshIndicator(
+    return LoackerPage(
+      title: 'Sales',
+      actions: [
+        IconButton(
+          tooltip: 'Export sales',
+          onPressed: () => _exportLocalData(ExportDataType.sales),
+          icon: const Icon(Icons.file_download_outlined),
+        ),
+        IconButton(
+          tooltip: 'Refresh',
+          onPressed: () {
+            setState(_refresh);
+            unawaited(_syncQueuedSales());
+          },
+          icon: const KioskIcon('refresh', color: Colors.white),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More options',
+          onSelected: (action) {
+            switch (action) {
+              case 'details':
+                _showSalesDetails();
+              case 'presence':
+                _exportLocalData(ExportDataType.presence);
+              case 'logout':
+                context.read<AuthCubit>().logout();
+            }
+          },
+          itemBuilder:
+              (_) => const [
+                PopupMenuItem(
+                  value: 'details',
+                  child: Text('Saved sales & recent sales'),
+                ),
+                PopupMenuItem(
+                  value: 'presence',
+                  child: Text('Export presence'),
+                ),
+                PopupMenuItem(value: 'logout', child: Text('Sign out')),
+              ],
+        ),
+      ],
+      child: RefreshIndicator(
         onRefresh: () async {
           setState(_refresh);
           await _syncQueuedSales();
         },
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            _LocationHeader(profile: _profile),
-            const SizedBox(height: 12),
-            _attendancePunchCard(),
-            const SizedBox(height: 12),
-            FutureBuilder<SalesSummary>(
-              future: _summary,
-              builder: (context, snapshot) {
-                if (snapshot.hasError) {
-                  return _LoadError(onRetry: () => setState(_refresh));
-                }
-                if (!snapshot.hasData) {
-                  return const SizedBox(
-                    height: 180,
-                    child: Center(child: CircularProgressIndicator()),
-                  );
-                }
-                return _SummarySection(summary: snapshot.data!);
-              },
-            ),
-            const SizedBox(height: 12),
-            _ActionButton(
-              icon: const KioskIcon('plus', size: 22, color: Colors.white),
-              label:
-                  _cartItemCount == 0
-                      ? 'Record Order'
-                      : 'Record Order \u00B7 $_cartItemCount item${_cartItemCount == 1 ? '' : 's'}',
-              onPressed: _showSaleSheet,
-            ),
-            const SizedBox(height: 20),
-            Row(
-              children: [
-                const Expanded(
-                  child: Text(
-                    'Recent sales',
-                    style: TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
-                  ),
-                ),
-                TextButton(
-                  onPressed: () => context.go('/history'),
-                  child: const Text('Show more'),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            _recentSalesList(),
-            if (!_hasNetwork || _hasUnsyncedSales) ...[
-              const SizedBox(height: 16),
-              Card(
-                child: Padding(
-                  padding: const EdgeInsets.all(14),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Saved sales',
-                              style: TextStyle(fontWeight: FontWeight.w700),
-                            ),
-                          ),
-                          FutureBuilder<bool>(
-                            future: _offlineModeEnabled(),
-                            builder: (context, snapshot) {
-                              final offlineMode =
-                                  snapshot.data ?? _isOfflineMode;
-                              return Text(
-                                offlineMode
-                                    ? 'Offline mode'
-                                    : _hasNetwork
-                                    ? (_syncing ? 'Syncing' : 'Online')
-                                    : 'Offline',
-                              );
-                            },
-                          ),
-                        ],
-                      ),
-                      if (_queuedSales.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.only(top: 8),
-                          child: Text(
-                            'New sales will be saved on this device until connected.',
-                          ),
-                        ),
-                      if (_hasUnsyncedSales)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8, bottom: 8),
-                          child: Wrap(
-                            spacing: 8,
-                            children: [
-                              if (_queuedSales.any(
-                                (sale) =>
-                                    sale.status == 'PENDING' &&
-                                    sale.syncEligible,
-                              ))
-                                OutlinedButton.icon(
-                                  onPressed: _syncing ? null : _syncNow,
-                                  icon: const Icon(Icons.sync),
-                                  label: const Text('Sync now'),
-                                ),
-                              OutlinedButton.icon(
-                                onPressed: () => _exportLocalSales(share: true),
-                                icon: const Icon(Icons.share_outlined),
-                                label: const Text('Share sales & presence'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      if (_hasUnsyncedSales)
-                        Padding(
-                          padding: const EdgeInsets.only(top: 8),
-                          child: Text(
-                            '${_queuedSales.where((sale) => sale.status != 'SYNCED').length} order(s) saved on this device.',
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ],
-          ],
+        child: LoackerHomeLayout(
+          headerBuilder:
+              (compact) => _LocationHeader(profile: _profile, compact: compact),
+          punchBuilder:
+              (height, compact) => _attendancePunchCard(tileHeight: height),
+          summary: FutureBuilder<SalesSummary>(
+            future: _summary,
+            builder: (context, snapshot) {
+              if (snapshot.hasError)
+                return _LoadError(onRetry: () => setState(_refresh));
+              if (!snapshot.hasData)
+                return const Center(child: CircularProgressIndicator());
+              return _SummarySection(summary: snapshot.data!);
+            },
+          ),
+          action: _ActionButton(
+            icon: const KioskIcon('plus', size: 22, color: Colors.white),
+            label:
+                _cartItemCount == 0
+                    ? 'Record Order'
+                    : 'Record Order \u00B7 $_cartItemCount item' +
+                        (_cartItemCount == 1 ? '' : 's'),
+            onPressed: _showSaleSheet,
+          ),
+          details: _homeSalesDetails(),
         ),
       ),
     );
   }
+
+  Widget _homeSalesDetails() => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Recent orders',
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
+            ),
+          ),
+          TextButton(
+            onPressed: () => context.go('/history'),
+            child: const Text('See more'),
+          ),
+        ],
+      ),
+      const SizedBox(height: 4),
+      _recentSalesList(),
+      const SizedBox(height: 16),
+      LoackerCard(
+        key: const ValueKey('home-exports'),
+        child: LayoutBuilder(
+          builder: (context, bounds) {
+            final buttons = [
+              OutlinedButton.icon(
+                onPressed: () => _exportLocalData(ExportDataType.sales),
+                icon: const Icon(Icons.point_of_sale_outlined, size: 20),
+                label: const Text('Export sales'),
+              ),
+              OutlinedButton.icon(
+                onPressed: () => _exportLocalData(ExportDataType.presence),
+                icon: const Icon(Icons.location_on_outlined, size: 20),
+                label: const Text('Export presence'),
+              ),
+            ];
+            return OutlinedButtonTheme(
+              data: OutlinedButtonThemeData(
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: loackerAccent,
+                  side: const BorderSide(color: loackerAccent),
+                  minimumSize: const Size(0, 48),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 12,
+                  ),
+                ),
+              ),
+              child:
+                  bounds.maxWidth >= 380
+                      ? Row(
+                        children: [
+                          Expanded(child: buttons[0]),
+                          const SizedBox(width: 12),
+                          Expanded(child: buttons[1]),
+                        ],
+                      )
+                      : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          buttons[0],
+                          const SizedBox(height: 10),
+                          buttons[1],
+                        ],
+                      ),
+            );
+          },
+        ),
+      ),
+    ],
+  );
+
+  Future<void> _showSalesDetails() => showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    showDragHandle: true,
+    useSafeArea: true,
+    builder:
+        (sheetContext) => StatefulBuilder(
+          builder:
+              (_, updateSheet) => ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(sheetContext).height * .82,
+                ),
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const SizedBox(height: 20),
+                      Row(
+                        children: [
+                          const Expanded(
+                            child: Text(
+                              'Recent sales',
+                              style: TextStyle(
+                                fontSize: 18,
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () {
+                              Navigator.of(sheetContext).pop();
+                              context.go('/history');
+                            },
+                            child: const Text('Show more'),
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _recentSalesList(),
+                      if (!_hasNetwork || _hasUnsyncedSales) ...[
+                        const SizedBox(height: 16),
+                        Card(
+                          child: Padding(
+                            padding: const EdgeInsets.all(14),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        'Saved sales',
+                                        style: TextStyle(
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                    FutureBuilder<bool>(
+                                      future: _offlineModeEnabled(),
+                                      builder: (context, snapshot) {
+                                        final offlineMode =
+                                            snapshot.data ?? _isOfflineMode;
+                                        return Text(
+                                          offlineMode
+                                              ? 'Offline mode'
+                                              : _hasNetwork
+                                              ? (_syncing
+                                                  ? 'Syncing'
+                                                  : 'Online')
+                                              : 'Offline',
+                                        );
+                                      },
+                                    ),
+                                  ],
+                                ),
+                                if (_queuedSales.isEmpty)
+                                  const Padding(
+                                    padding: EdgeInsets.only(top: 8),
+                                    child: Text(
+                                      'New sales will be saved on this device until connected.',
+                                    ),
+                                  ),
+                                if (_hasUnsyncedSales)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      top: 8,
+                                      bottom: 8,
+                                    ),
+                                    child: Wrap(
+                                      spacing: 8,
+                                      children: [
+                                        if (_queuedSales.any(
+                                          (sale) =>
+                                              sale.status == 'PENDING' &&
+                                              sale.syncEligible,
+                                        ))
+                                          OutlinedButton.icon(
+                                            onPressed:
+                                                _syncing
+                                                    ? null
+                                                    : () async {
+                                                      await _syncNow();
+                                                      if (sheetContext.mounted)
+                                                        updateSheet(() {});
+                                                    },
+                                            icon: const Icon(Icons.sync),
+                                            label: const Text('Sync now'),
+                                          ),
+                                        OutlinedButton.icon(
+                                          onPressed:
+                                              () => _exportLocalData(
+                                                ExportDataType.sales,
+                                              ),
+                                          icon: const Icon(
+                                            Icons.point_of_sale_outlined,
+                                          ),
+                                          label: const Text('Export sales'),
+                                        ),
+                                        OutlinedButton.icon(
+                                          onPressed:
+                                              () => _exportLocalData(
+                                                ExportDataType.presence,
+                                              ),
+                                          icon: const Icon(
+                                            Icons.location_on_outlined,
+                                          ),
+                                          label: const Text('Export presence'),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                if (_hasUnsyncedSales)
+                                  Padding(
+                                    padding: const EdgeInsets.only(top: 8),
+                                    child: Text(
+                                      '${_queuedSales.where((sale) => sale.status != 'SYNCED').length} order(s) saved on this device.',
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+        ),
+  );
 
   Widget _recentSalesList() => FutureBuilder<List<SaleHistory>>(
     future: _recentSales,
@@ -827,13 +981,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           child: Center(child: CircularProgressIndicator()),
         );
       }
-      final entries = <({DateTime date, Widget tile})>[];
+      final recent = List<SaleHistory>.of(
+        snapshot.data ?? const <SaleHistory>[],
+      )..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+      final tiles = <Widget>[];
       final currency = NumberFormat.currency(
         locale: 'en_IN',
         symbol: '\u20B9',
         decimalDigits: 2,
       );
-      for (final sale in (snapshot.data ?? const <SaleHistory>[])) {
+      for (final sale in recent.take(5)) {
         final shortId =
             sale.transactionId
                 .substring(
@@ -844,36 +1001,59 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         final products = sale.items
             .map((item) => '${item.productName} \u00D7 ${item.quantity}')
             .join('\n');
-        entries.add((
-          date: sale.createdAt,
-          tile: Card(
-            margin: const EdgeInsets.only(bottom: 8),
-            child: ListTile(
-              isThreeLine: true,
-              title: Text('#ORD-$shortId'),
-              subtitle: Text(
-                '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
-              ),
-              trailing: Text(
-                currency.format(sale.totalAmount),
-                style: const TextStyle(fontWeight: FontWeight.w700),
+        tiles.add(
+          Padding(
+            key: ValueKey('recent-order-${sale.transactionId}'),
+            padding: const EdgeInsets.only(bottom: 8),
+            child: LoackerCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    spacing: 12,
+                    runSpacing: 6,
+                    children: [
+                      Text(
+                        '#ORD-$shortId',
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      Text(
+                        currency.format(sale.totalAmount),
+                        style: const TextStyle(
+                          color: loackerAccent,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(products),
+                  const SizedBox(height: 8),
+                  Text(
+                    DateFormat(
+                      'dd MMM yyyy, hh:mm a',
+                    ).format(sale.createdAt.toLocal()),
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Colors.blueGrey,
+                    ),
+                  ),
+                ],
               ),
             ),
           ),
-        ));
-      }
-      entries.sort((a, b) => b.date.compareTo(a.date));
-      final recent = entries.take(4).toList(growable: false);
-      if (recent.isEmpty) {
-        return const Card(
-          child: Padding(
-            padding: EdgeInsets.all(16),
-            child: Text('No sales recorded yet.'),
-          ),
         );
       }
+      if (tiles.isEmpty) {
+        return const LoackerCard(child: Text('No sales recorded yet.'));
+      }
       return Column(
-        children: recent.map((entry) => entry.tile).toList(growable: false),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: tiles,
       );
     },
   );
@@ -927,257 +1107,267 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       useRootNavigator: true,
       backgroundColor: Theme.of(context).colorScheme.surface,
       builder:
-          (sheetContext) => Padding(
-            padding: EdgeInsets.fromLTRB(
-              16,
-              16,
-              16,
-              MediaQuery.of(sheetContext).viewInsets.bottom + 12,
-            ),
-            child: SafeArea(
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.of(sheetContext).size.height * 0.9,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Text(
-                      'Record a sale',
-                      style: TextStyle(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w700,
+          (sheetContext) => _SaleSheetLifecycle(
+            controllers: quantityControllers.values.toList(growable: false),
+            selectedTotal: selectedTotal,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                16,
+                16,
+                16,
+                MediaQuery.of(sheetContext).viewInsets.bottom + 12,
+              ),
+              child: SafeArea(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.of(sheetContext).size.height * 0.9,
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Text(
+                        'Record a sale',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text('Choose quantities for this sale.'),
-                    const SizedBox(height: 12),
-                    Expanded(
-                      child: ListView.separated(
-                        keyboardDismissBehavior:
-                            ScrollViewKeyboardDismissBehavior.onDrag,
-                        itemCount: products.length,
-                        separatorBuilder:
-                            (context, index) => const Divider(height: 1),
-                        itemBuilder: (context, index) {
-                          final product = products[index];
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 8),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
-                                        product.name,
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontWeight: FontWeight.w600,
+                      const SizedBox(height: 8),
+                      const Text('Choose quantities for this sale.'),
+                      const SizedBox(height: 12),
+                      Expanded(
+                        child: ListView.separated(
+                          keyboardDismissBehavior:
+                              ScrollViewKeyboardDismissBehavior.onDrag,
+                          itemCount: products.length,
+                          separatorBuilder:
+                              (context, index) => const Divider(height: 1),
+                          itemBuilder: (context, index) {
+                            final product = products[index];
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 8),
+                              child: Row(
+                                children: [
+                                  _ProductThumbnail(imageUrl: product.imageUrl),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          product.name,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
                                         ),
-                                      ),
-                                      Text(
-                                        '${product.availableQuantity} available',
-                                        style:
-                                            Theme.of(
-                                              sheetContext,
-                                            ).textTheme.bodySmall,
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 36,
-                                    height: 40,
-                                  ),
-                                  tooltip: 'Decrease quantity',
-                                  onPressed: () {
-                                    final controller =
-                                        quantityControllers[product.id]!;
-                                    final quantity =
-                                        int.tryParse(controller.text) ?? 0;
-                                    controller.text =
-                                        (quantity > 0 ? quantity - 1 : 0)
-                                            .toString();
-                                    _setCartQuantity(product.id, quantity - 1);
-                                    updateSelectedTotal();
-                                  },
-                                  icon: const KioskIcon('minus'),
-                                ),
-                                SizedBox(
-                                  width: 44,
-                                  child: TextField(
-                                    controller: quantityControllers[product.id],
-                                    keyboardType: TextInputType.number,
-                                    textAlign: TextAlign.center,
-                                    decoration: const InputDecoration(
-                                      border: OutlineInputBorder(),
-                                      isDense: true,
-                                      contentPadding: EdgeInsets.symmetric(
-                                        vertical: 10,
-                                      ),
+                                        Text(
+                                          '${product.availableQuantity} available',
+                                          style:
+                                              Theme.of(
+                                                sheetContext,
+                                              ).textTheme.bodySmall,
+                                        ),
+                                      ],
                                     ),
-                                    onChanged: (value) {
+                                  ),
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 36,
+                                      height: 40,
+                                    ),
+                                    tooltip: 'Decrease quantity',
+                                    onPressed: () {
+                                      final controller =
+                                          quantityControllers[product.id]!;
+                                      final quantity =
+                                          int.tryParse(controller.text) ?? 0;
+                                      controller.text =
+                                          (quantity > 0 ? quantity - 1 : 0)
+                                              .toString();
                                       _setCartQuantity(
                                         product.id,
-                                        int.tryParse(value) ?? 0,
+                                        quantity - 1,
                                       );
                                       updateSelectedTotal();
                                     },
+                                    icon: const KioskIcon('minus'),
                                   ),
-                                ),
-                                IconButton(
-                                  visualDensity: VisualDensity.compact,
-                                  constraints: const BoxConstraints.tightFor(
-                                    width: 36,
-                                    height: 40,
+                                  SizedBox(
+                                    width: 44,
+                                    child: TextField(
+                                      controller:
+                                          quantityControllers[product.id],
+                                      keyboardType: TextInputType.number,
+                                      textAlign: TextAlign.center,
+                                      decoration: const InputDecoration(
+                                        border: OutlineInputBorder(),
+                                        isDense: true,
+                                        contentPadding: EdgeInsets.symmetric(
+                                          vertical: 10,
+                                        ),
+                                      ),
+                                      onChanged: (value) {
+                                        _setCartQuantity(
+                                          product.id,
+                                          int.tryParse(value) ?? 0,
+                                        );
+                                        updateSelectedTotal();
+                                      },
+                                    ),
                                   ),
-                                  tooltip: 'Increase quantity',
-                                  onPressed: () {
-                                    final controller =
-                                        quantityControllers[product.id]!;
-                                    final quantity =
-                                        int.tryParse(controller.text) ?? 0;
-                                    controller.text = (quantity + 1).toString();
-                                    _setCartQuantity(product.id, quantity + 1);
-                                    updateSelectedTotal();
-                                  },
-                                  icon: const KioskIcon('plus'),
-                                ),
-                              ],
-                            ),
-                          );
-                        },
+                                  IconButton(
+                                    visualDensity: VisualDensity.compact,
+                                    constraints: const BoxConstraints.tightFor(
+                                      width: 36,
+                                      height: 40,
+                                    ),
+                                    tooltip: 'Increase quantity',
+                                    onPressed: () {
+                                      final controller =
+                                          quantityControllers[product.id]!;
+                                      final quantity =
+                                          int.tryParse(controller.text) ?? 0;
+                                      controller.text =
+                                          (quantity + 1).toString();
+                                      _setCartQuantity(
+                                        product.id,
+                                        quantity + 1,
+                                      );
+                                      updateSelectedTotal();
+                                    },
+                                    icon: const KioskIcon('plus'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          },
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 12),
-                    ValueListenableBuilder<double>(
-                      valueListenable: selectedTotal,
-                      builder:
-                          (context, total, _) => Padding(
-                            padding: const EdgeInsets.only(bottom: 12),
-                            child: Text(
-                              'Transaction total: ${NumberFormat.currency(locale: 'en_IN', symbol: '\u20B9', decimalDigits: 2).format(total)}',
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w700,
-                                fontSize: 16,
+                      const SizedBox(height: 12),
+                      ValueListenableBuilder<double>(
+                        valueListenable: selectedTotal,
+                        builder:
+                            (context, total, _) => Padding(
+                              padding: const EdgeInsets.only(bottom: 12),
+                              child: Text(
+                                'Transaction total: ${NumberFormat.currency(locale: 'en_IN', symbol: '\u20B9', decimalDigits: 2).format(total)}',
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  fontSize: 16,
+                                ),
                               ),
                             ),
-                          ),
-                    ),
-                    FilledButton(
-                      onPressed: () async {
-                        if (saving) return;
-                        final items = <Map<String, Object>>[];
-                        for (final product in products) {
-                          final quantity = int.tryParse(
-                            quantityControllers[product.id]!.text,
-                          );
-                          if (quantity == null ||
-                              quantity < 0 ||
-                              quantity > product.availableQuantity) {
+                      ),
+                      FilledButton(
+                        onPressed: () async {
+                          if (saving) return;
+                          final items = <Map<String, Object>>[];
+                          for (final product in products) {
+                            final quantity = int.tryParse(
+                              quantityControllers[product.id]!.text,
+                            );
+                            if (quantity == null ||
+                                quantity < 0 ||
+                                quantity > product.availableQuantity) {
+                              ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                SnackBar(
+                                  content: Text(
+                                    _hasNetwork
+                                        ? 'Enter 0 to ${product.availableQuantity} for ${product.name}.'
+                                        : 'Enter a whole non-negative quantity for ${product.name}.',
+                                  ),
+                                ),
+                              );
+                              return;
+                            }
+                            if (quantity > 0) {
+                              items.add({
+                                'productId': product.id,
+                                'quantity': quantity,
+                                'productName': product.name,
+                                'sku': product.sku,
+                                'unitPrice': product.price,
+                                'localOnly': product.localOnly,
+                              });
+                            }
+                          }
+                          if (items.isEmpty) {
                             ScaffoldMessenger.of(sheetContext).showSnackBar(
-                              SnackBar(
+                              const SnackBar(
                                 content: Text(
-                                  _hasNetwork
-                                      ? 'Enter 0 to ${product.availableQuantity} for ${product.name}.'
-                                      : 'Enter a whole non-negative quantity for ${product.name}.',
+                                  'Enter at least one product quantity.',
                                 ),
                               ),
                             );
                             return;
                           }
-                          if (quantity > 0) {
-                            items.add({
-                              'productId': product.id,
-                              'quantity': quantity,
-                              'productName': product.name,
-                              'sku': product.sku,
-                              'unitPrice': product.price,
-                              'localOnly': product.localOnly,
-                            });
-                          }
-                        }
-                        if (items.isEmpty) {
-                          ScaffoldMessenger.of(sheetContext).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Enter at least one product quantity.',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        if (items.length > 50) {
-                          ScaffoldMessenger.of(sheetContext).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'A sale can contain up to 50 products.',
-                              ),
-                            ),
-                          );
-                          return;
-                        }
-                        saving = true;
-                        try {
-                          final status = await _saveAndSyncSale(
-                            items,
-                            saleIdempotencyKey,
-                          );
-                          if (!mounted || !sheetContext.mounted) return;
-                          Navigator.pop(sheetContext);
-                          setState(_refresh);
-                          _cartQuantities.clear();
-                          setState(() {});
-                          final message = switch (status) {
-                            'SYNCED' => 'Sale recorded and synchronized.',
-                            'LOCAL_ONLY' =>
-                              'Sale saved. Export sales and presence for your administrator.',
-                            'REQUIRES_REVIEW' =>
-                              'Sale needs administrator review. Check its status in History.',
-                            'REJECTED' =>
-                              'Sale was rejected by the server. Check its status in History.',
-                            'PENDING' =>
-                              'Sync failed. The sale is saved on this device and will retry later.',
-                            _ =>
-                              'Sale status is unknown. Check History before trying again.',
-                          };
-                          final offlineMode =
-                              await _tokens.isOfflineSession() ||
-                              await _tokens.isBackendDisabled();
-                          if (!(offlineMode &&
-                              (status == 'LOCAL_ONLY' ||
-                                  status == 'PENDING'))) {
-                            ScaffoldMessenger.of(
-                              context,
-                            ).showSnackBar(SnackBar(content: Text(message)));
-                          }
-                        } catch (error) {
-                          if (sheetContext.mounted) {
+                          if (items.length > 50) {
                             ScaffoldMessenger.of(sheetContext).showSnackBar(
-                              SnackBar(content: Text(error.toString())),
+                              const SnackBar(
+                                content: Text(
+                                  'A sale can contain up to 50 products.',
+                                ),
+                              ),
                             );
+                            return;
                           }
-                        } finally {
-                          saving = false;
-                        }
-                      },
-                      child: const Text('Save sale'),
-                    ),
-                  ],
+                          saving = true;
+                          try {
+                            final status = await _saveAndSyncSale(
+                              items,
+                              saleIdempotencyKey,
+                            );
+                            if (!mounted || !sheetContext.mounted) return;
+                            Navigator.pop(sheetContext);
+                            setState(_refresh);
+                            _cartQuantities.clear();
+                            setState(() {});
+                            final message = switch (status) {
+                              'SYNCED' => 'Sale recorded and synchronized.',
+                              'LOCAL_ONLY' =>
+                                'Sale saved. Export sales and presence separately for your administrator.',
+                              'REQUIRES_REVIEW' =>
+                                'Sale needs administrator review. Check its status in History.',
+                              'REJECTED' =>
+                                'Sale was rejected by the server. Check its status in History.',
+                              'PENDING' =>
+                                'Sync failed. The sale is saved on this device and will retry later.',
+                              _ =>
+                                'Sale status is unknown. Check History before trying again.',
+                            };
+                            final offlineMode =
+                                await _tokens.isOfflineSession() ||
+                                await _tokens.isBackendDisabled();
+                            if (!(offlineMode &&
+                                (status == 'LOCAL_ONLY' ||
+                                    status == 'PENDING'))) {
+                              ScaffoldMessenger.of(
+                                context,
+                              ).showSnackBar(SnackBar(content: Text(message)));
+                            }
+                          } catch (error) {
+                            if (sheetContext.mounted) {
+                              ScaffoldMessenger.of(sheetContext).showSnackBar(
+                                SnackBar(content: Text(error.toString())),
+                              );
+                            }
+                          } finally {
+                            saving = false;
+                          }
+                        },
+                        child: const Text('Save sale'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
     );
-    for (final controller in quantityControllers.values) {
-      controller.dispose();
-    }
-    selectedTotal.dispose();
   }
 
   void _setCartQuantity(String productId, int quantity) {
@@ -1192,9 +1382,104 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 }
 
+class _SaleSheetLifecycle extends StatefulWidget {
+  const _SaleSheetLifecycle({
+    required this.controllers,
+    required this.selectedTotal,
+    required this.child,
+  });
+
+  final List<TextEditingController> controllers;
+  final ValueNotifier<double> selectedTotal;
+  final Widget child;
+
+  @override
+  State<_SaleSheetLifecycle> createState() => _SaleSheetLifecycleState();
+}
+
+class _SaleSheetLifecycleState extends State<_SaleSheetLifecycle> {
+  @override
+  void dispose() {
+    for (final controller in widget.controllers) {
+      controller.dispose();
+    }
+    widget.selectedTotal.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => widget.child;
+}
+
+class _PunchElapsedTime extends StatefulWidget {
+  const _PunchElapsedTime({
+    required this.startedAt,
+    required this.shiftEnd,
+    required this.onShiftExpired,
+    required this.style,
+  });
+
+  final DateTime startedAt;
+  final DateTime shiftEnd;
+  final VoidCallback onShiftExpired;
+  final TextStyle style;
+
+  @override
+  State<_PunchElapsedTime> createState() => _PunchElapsedTimeState();
+}
+
+class _PunchElapsedTimeState extends State<_PunchElapsedTime> {
+  Timer? _timer;
+  bool _expired = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => _tick());
+  }
+
+  @override
+  void didUpdateWidget(covariant _PunchElapsedTime oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.startedAt != widget.startedAt ||
+        oldWidget.shiftEnd != widget.shiftEnd) {
+      _expired = false;
+    }
+  }
+
+  void _tick() {
+    final now = DateTime.now().toUtc();
+    if (!now.isBefore(widget.shiftEnd)) {
+      _timer?.cancel();
+      if (!_expired) {
+        _expired = true;
+        widget.onShiftExpired();
+      }
+      return;
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final elapsed = DateTime.now().toUtc().difference(widget.startedAt);
+    final hours = elapsed.inHours.toString().padLeft(2, '0');
+    final minutes = (elapsed.inMinutes % 60).toString().padLeft(2, '0');
+    final seconds = (elapsed.inSeconds % 60).toString().padLeft(2, '0');
+    return Text('$hours:$minutes:$seconds', style: widget.style);
+  }
+}
+
 class _LocationHeader extends StatefulWidget {
-  const _LocationHeader({required this.profile});
+  const _LocationHeader({required this.profile, this.compact = false});
   final Future<PromoterProfile> profile;
+  final bool compact;
 
   @override
   State<_LocationHeader> createState() => _LocationHeaderState();
@@ -1202,12 +1487,33 @@ class _LocationHeader extends StatefulWidget {
 
 class _LocationHeaderState extends State<_LocationHeader> {
   Future<Position?>? _currentPosition;
+  Map<String, dynamic>? _targetLocation;
   bool _findingCoordinates = false;
 
   @override
   void initState() {
     super.initState();
     _loadCurrentPositionFor(widget.profile);
+    unawaited(_loadTargetLocation());
+  }
+
+  Future<void> _loadTargetLocation() async {
+    try {
+      final tokens = context.read<TokenStore>();
+      final profile = await widget.profile;
+      final ownerId = await tokens.userId();
+      if (ownerId == null) return;
+      final target = await (await OfflineSalesQueue.open()).readSnapshot(
+        ownerId,
+        'target_location',
+      );
+      if (!mounted ||
+          target is! Map ||
+          target['locationId'] != profile.locationId) {
+        return;
+      }
+      setState(() => _targetLocation = Map<String, dynamic>.from(target));
+    } catch (_) {}
   }
 
   @override
@@ -1249,7 +1555,8 @@ class _LocationHeaderState extends State<_LocationHeader> {
     );
   }
 
-  Future<void> _findKioskCoordinates(String locationName) async {
+  Future<void> _findKioskCoordinates(PromoterProfile profile) async {
+    final locationName = profile.locationName ?? 'Kiosk';
     if (_findingCoordinates) return;
     setState(() => _findingCoordinates = true);
     try {
@@ -1309,6 +1616,11 @@ class _LocationHeaderState extends State<_LocationHeader> {
         }
       }
       if (!mounted) return;
+      if (position.accuracy > 100) {
+        throw StateError(
+          'GPS accuracy is too low to set kiosk coordinates. Try again outdoors.',
+        );
+      }
       final latitude = position.latitude.toStringAsFixed(6);
       final longitude = position.longitude.toStringAsFixed(6);
       await showDialog<void>(
@@ -1323,7 +1635,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
                   Text(
                     usedLastKnown
                         ? 'Using a recent saved GPS fix. Stand at the kiosk and refresh if you need a newer reading.'
-                        : 'Stand at the kiosk before saving these coordinates in the admin app.',
+                        : profile.hasGeofence
+                        ? 'Coordinates at your current location.'
+                        : 'Stand at the kiosk. You can save this as the target location for this device.',
                   ),
                   const SizedBox(height: 16),
                   SelectableText('Latitude: $latitude'),
@@ -1359,6 +1673,74 @@ class _LocationHeaderState extends State<_LocationHeader> {
                   icon: const Icon(Icons.copy),
                   label: const Text('Copy coordinates'),
                 ),
+                if (!profile.hasGeofence)
+                  FilledButton.icon(
+                    onPressed: () async {
+                      if (profile.locationId == null) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text(
+                              'Ask your administrator to assign a kiosk before setting its location.',
+                            ),
+                          ),
+                        );
+                        return;
+                      }
+                      try {
+                        final tokens = context.read<TokenStore>();
+                        final ownerId = await tokens.userId();
+                        if (ownerId == null) {
+                          throw StateError('Sign in before setting the kiosk.');
+                        }
+                        final queue = await OfflineSalesQueue.open();
+                        final targetLocation = <String, Object?>{
+                          'locationId': profile.locationId,
+                          'locationName': locationName,
+                          'latitude': position.latitude,
+                          'longitude': position.longitude,
+                          'accuracyMeters': position.accuracy,
+                          'capturedAtUtc':
+                              position.timestamp.toUtc().toIso8601String(),
+                          'allowedDistanceMeters': profile.geofenceRadiusMeters,
+                          'accessId': await tokens.importedAccessId(),
+                          'source': 'PROMOTER_DEVICE_GPS',
+                        };
+                        await queue.saveSnapshot(
+                          ownerId,
+                          'target_location',
+                          targetLocation,
+                        );
+                        if (mounted) {
+                          setState(
+                            () =>
+                                _targetLocation = Map<String, dynamic>.from(
+                                  targetLocation,
+                                ),
+                          );
+                        }
+                        if (dialogContext.mounted) {
+                          Navigator.of(dialogContext).pop();
+                        }
+                        if (mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                              content: Text(
+                                'Kiosk target location saved on this device. You can now punch in.',
+                              ),
+                            ),
+                          );
+                        }
+                      } catch (error) {
+                        if (dialogContext.mounted) {
+                          ScaffoldMessenger.of(dialogContext).showSnackBar(
+                            SnackBar(content: Text(error.toString())),
+                          );
+                        }
+                      }
+                    },
+                    icon: const Icon(Icons.my_location),
+                    label: const Text('Set kiosk location'),
+                  ),
               ],
             ),
       );
@@ -1371,7 +1753,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
             ),
             action: SnackBarAction(
               label: 'Retry',
-              onPressed: () => unawaited(_findKioskCoordinates(locationName)),
+              onPressed: () => unawaited(_findKioskCoordinates(profile)),
             ),
           ),
         );
@@ -1392,153 +1774,202 @@ class _LocationHeaderState extends State<_LocationHeader> {
       position.accuracy <= 100;
 
   @override
-  Widget build(BuildContext context) => Card(
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
-      child: FutureBuilder<PromoterProfile>(
-        future: widget.profile,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const _LocationRow(
-              icon: 'location',
+  Widget build(BuildContext context) => FutureBuilder<PromoterProfile>(
+    future: widget.profile,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const Card(
+          child: Padding(
+            padding: EdgeInsets.all(14),
+            child: LoackerLocationRow(
+              icon: Icons.location_on_outlined,
               label: 'Working location',
               value: 'Unavailable',
-            );
-          }
-          if (!snapshot.hasData) {
-            return const SizedBox(
-              height: 36,
-              child: Center(child: LinearProgressIndicator()),
-            );
-          }
-          final profile = snapshot.data!;
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              _LocationRow(
-                icon: 'location',
-                label: 'Working location',
-                value: profile.locationName ?? 'No kiosk assigned',
-              ),
-              const SizedBox(height: 10),
-
-              _yourLocation(profile),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton.icon(
-                  onPressed:
-                      _findingCoordinates
-                          ? null
-                          : () => _findKioskCoordinates(
-                            profile.locationName ?? 'Kiosk',
-                          ),
-                  icon:
-                      _findingCoordinates
-                          ? const SizedBox(
-                            width: 16,
-                            height: 16,
-                            child: CircularProgressIndicator(strokeWidth: 2),
-                          )
-                          : const Icon(Icons.my_location),
-                  label: Text(
-                    _findingCoordinates
-                        ? 'Finding coordinates…'
-                        : 'Find kiosk coordinates',
+            ),
+          ),
+        );
+      }
+      if (!snapshot.hasData) {
+        return const SizedBox(
+          height: 150,
+          child: Center(child: LinearProgressIndicator()),
+        );
+      }
+      final profile = snapshot.data!;
+      final targetSet =
+          !profile.hasGeofence &&
+          _targetLocation?['locationId'] == profile.locationId;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          LoackerGreeting(
+            name: profile.fullName,
+            kiosk: profile.locationName ?? 'Kiosk',
+            compact: widget.compact,
+          ),
+          Card(
+            elevation: 0,
+            color: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Color(0xFFE4DEDC)),
+            ),
+            child: Padding(
+              padding: EdgeInsets.all(widget.compact ? 8 : 16),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  LoackerLocationRow(
+                    icon: Icons.location_on_outlined,
+                    label: 'Working Location',
+                    value: profile.locationName ?? 'No kiosk assigned',
+                    trailing: IconButton(
+                      tooltip:
+                          _findingCoordinates
+                              ? 'Finding coordinates...'
+                              : profile.hasGeofence
+                              ? 'Find kiosk coordinates'
+                              : targetSet
+                              ? 'Update kiosk coordinates'
+                              : 'Set kiosk coordinates',
+                      constraints: const BoxConstraints.tightFor(
+                        width: 36,
+                        height: 36,
+                      ),
+                      padding: const EdgeInsets.all(6),
+                      style: IconButton.styleFrom(
+                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      ),
+                      onPressed:
+                          _findingCoordinates
+                              ? null
+                              : () => _findKioskCoordinates(profile),
+                      icon:
+                          _findingCoordinates
+                              ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                              : const Icon(
+                                Icons.my_location,
+                                size: 20,
+                                color: loackerRed,
+                              ),
+                    ),
                   ),
-                ),
+                  SizedBox(height: widget.compact ? 6 : 13),
+                  LoackerLocationRow(
+                    icon: Icons.calendar_today_outlined,
+                    label: 'Shift',
+                    value: _shiftLabel(profile),
+                  ),
+                  SizedBox(height: widget.compact ? 6 : 12),
+                  _yourLocation(profile),
+                ],
               ),
-            ],
-          );
-        },
-      ),
-    ),
+            ),
+          ),
+        ],
+      );
+    },
   );
+
+  String _shiftLabel(PromoterProfile profile) {
+    String? formatTime(String? input) {
+      if (input == null) return null;
+      final parts = input.split(':');
+      final hour = int.tryParse(parts.first);
+      final minute = parts.length > 1 ? int.tryParse(parts[1]) : null;
+      if (hour == null || minute == null) return input;
+      return DateFormat('hh:mm a').format(DateTime(2000, 1, 1, hour, minute));
+    }
+
+    final start = formatTime(profile.shiftStartsAt);
+    final end = formatTime(profile.shiftEndsAt);
+    if (start == null || end == null) {
+      return profile.shiftName ?? 'No shift assigned';
+    }
+    return '$start \u2013 $end';
+  }
 
   Widget _yourLocation(PromoterProfile profile) {
     if (!profile.trackingAuthorized || !profile.hasLocationAndShift) {
-      return const _LocationRow(
-        icon: 'employee',
-        label: 'Your location',
-        value: 'Available during your assigned shift',
+      return LoackerLocationStatus(
+        compact: widget.compact,
+        label: 'Available during your assigned shift',
       );
     }
-    final positionFuture = _currentPosition;
-    if (positionFuture == null) {
-      return const _LocationRow(
-        icon: 'employee',
-        label: 'Your location',
-        value: 'Checking current location...',
+    if (_currentPosition == null) {
+      return LoackerLocationStatus(
+        compact: widget.compact,
+        label: 'Checking current location...',
       );
     }
     return FutureBuilder<Position?>(
-      future: positionFuture,
+      future: _currentPosition,
       builder: (context, snapshot) {
-        final value =
-            snapshot.hasError
-                ? 'Current location unavailable'
-                : !snapshot.hasData
-                ? 'Checking current location...'
-                : snapshot.data == null
-                ? 'Enable precise GPS access'
-                : '${snapshot.data!.latitude.toStringAsFixed(5)}, '
-                    '${snapshot.data!.longitude.toStringAsFixed(5)}';
-        return _LocationRow(
-          icon: 'employee',
-          label: 'Your location',
-          value: value,
+        final position = snapshot.data;
+        if (snapshot.hasError) {
+          return LoackerLocationStatus(
+            compact: widget.compact,
+            label: 'Current location unavailable',
+          );
+        }
+        if (snapshot.connectionState != ConnectionState.done) {
+          return LoackerLocationStatus(
+            compact: widget.compact,
+            label: 'Checking current location...',
+          );
+        }
+        if (position == null) {
+          return LoackerLocationStatus(
+            compact: widget.compact,
+            label: 'Enable precise GPS access',
+          );
+        }
+        final targetMatches =
+            _targetLocation?['locationId'] == profile.locationId;
+        final latitude =
+            profile.latitude ??
+            (targetMatches
+                ? (_targetLocation?['latitude'] as num?)?.toDouble()
+                : null);
+        final longitude =
+            profile.longitude ??
+            (targetMatches
+                ? (_targetLocation?['longitude'] as num?)?.toDouble()
+                : null);
+        final coordinates =
+            '${position.latitude.toStringAsFixed(5)}, '
+            '${position.longitude.toStringAsFixed(5)}';
+        if (latitude == null || longitude == null) {
+          return LoackerLocationStatus(
+            compact: widget.compact,
+            label: coordinates,
+          );
+        }
+        final inRange =
+            Geolocator.distanceBetween(
+              latitude,
+              longitude,
+              position.latitude,
+              position.longitude,
+            ) <=
+            profile.geofenceRadiusMeters;
+        return Tooltip(
+          message: coordinates,
+          child: LoackerLocationStatus(
+            compact: widget.compact,
+            label: inRange ? 'You are in range' : 'You are out of range',
+            inRange: inRange,
+          ),
         );
       },
     );
   }
-}
-
-class _LocationRow extends StatelessWidget {
-  const _LocationRow({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-  final String icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Container(
-        width: 36,
-        height: 36,
-        decoration: const BoxDecoration(
-          color: Color(0xFFDCEBFF),
-          shape: BoxShape.circle,
-        ),
-        child: Center(child: KioskIcon(icon, size: 19)),
-      ),
-      const SizedBox(width: 10),
-      Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
-            ),
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF13243A),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
 }
 
 class _SummarySection extends StatelessWidget {
@@ -1551,60 +1982,67 @@ class _SummarySection extends StatelessWidget {
       symbol: '\u20B9',
       decimalDigits: 0,
     );
-    return Card(
-      color: const Color(0xFFDCEBFF),
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-        child: Row(
-          children: [
-            Container(
-              width: 48,
-              height: 48,
-              decoration: const BoxDecoration(
-                color: Color(0xFFDCEBFF),
-                shape: BoxShape.circle,
-              ),
-              child: const KioskIcon('cart', size: 27),
+    return LayoutBuilder(
+      builder: (context, bounds) {
+        final compact = bounds.maxHeight < 76;
+        return Card(
+          color: const Color(0xFFFFE7E0),
+          child: Padding(
+            padding: EdgeInsets.symmetric(
+              horizontal: 14,
+              vertical: compact ? 8 : 12,
             ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    "Today's Sales",
-                    style: TextStyle(fontWeight: FontWeight.w700),
-                  ),
-                  const SizedBox(height: 3),
-                  Text(
-                    money.format(summary.todayRevenue),
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 25,
-                      fontWeight: FontWeight.w800,
-                      height: 1.1,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-            Column(
-              crossAxisAlignment: CrossAxisAlignment.end,
+            child: Row(
               children: [
-                Text(
-                  '${summary.unitsSold}',
-                  style: const TextStyle(
-                    fontSize: 16,
-                    fontWeight: FontWeight.w700,
+                Container(
+                  width: 44,
+                  height: 44,
+                  child: const KioskIcon('cart', size: 34, color: loackerRed),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        "Today's Sales",
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        money.format(summary.todayRevenue),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: compact ? 22 : 25,
+                          fontWeight: FontWeight.w800,
+                          height: 1.1,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
-                const Text('Units', style: TextStyle(fontSize: 12)),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      '${summary.unitsSold}',
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                    const Text('Units', style: TextStyle(fontSize: 12)),
+                  ],
+                ),
               ],
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
   }
 }
@@ -1622,6 +2060,9 @@ class _ActionButton extends StatelessWidget {
   Widget build(BuildContext context) => ConstrainedBox(
     constraints: const BoxConstraints(minHeight: 48),
     child: FilledButton.icon(
+      style: FilledButton.styleFrom(
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+      ),
       onPressed: onPressed,
       icon: icon,
       label: Text(label),
@@ -1632,16 +2073,31 @@ class _ActionButton extends StatelessWidget {
 class _LoadError extends StatelessWidget {
   const _LoadError({required this.onRetry});
   final VoidCallback onRetry;
+
   @override
   Widget build(BuildContext context) => Card(
     child: Padding(
-      padding: const EdgeInsets.all(18),
-      child: Column(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      child: Row(
         children: [
-          const Icon(Icons.cloud_off_outlined, size: 32),
-          const SizedBox(height: 8),
-          const Text('Could not reach the service. Check your connection.'),
-          TextButton(onPressed: onRetry, child: const Text('Try again')),
+          const Icon(Icons.cloud_off_outlined, size: 22),
+          const SizedBox(width: 10),
+          const Expanded(
+            child: Tooltip(
+              message: 'Could not reach the service. Check your connection.',
+              child: Text(
+                'Could not reach the service. Check your connection.',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 12),
+              ),
+            ),
+          ),
+          IconButton(
+            tooltip: 'Try again',
+            onPressed: onRetry,
+            icon: const Icon(Icons.refresh),
+          ),
         ],
       ),
     ),

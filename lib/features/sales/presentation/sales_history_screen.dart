@@ -6,7 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
-import '../../../core/widgets/kiosk_icon.dart';
+import '../../../core/widgets/loacker_page.dart';
 import '../data/offline_sales_queue.dart';
 import '../domain/promoter_models.dart';
 
@@ -22,6 +22,8 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   late final Future<String?> _ownerId;
   List<QueuedSale> _local = const [];
   String _filter = 'Today';
+  DateTime _selectedDate = DateUtils.dateOnly(DateTime.now());
+  Map<String, String?> _productImages = {};
 
   @override
   void initState() {
@@ -52,6 +54,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       _sales = _loadSales();
     });
     await _loadLocal();
+    await _sales;
   }
 
   Future<List<SaleHistory>> _loadSales() async {
@@ -60,6 +63,10 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     final owner = await _ownerId;
     if (owner == null) return const [];
     final storage = await _queue;
+    _productImages = {
+      for (final product in await storage.products(owner))
+        product['product_id'].toString(): product['image_url']?.toString(),
+    };
     if (!await tokens.isOfflineSession() && !await tokens.isBackendDisabled()) {
       try {
         final remote = await api.getSalesHistory();
@@ -121,18 +128,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: const Text('Order History'),
-      actions: [
-        IconButton(
-          tooltip: 'Refresh',
-          onPressed: _refresh,
-          icon: const KioskIcon('refresh', color: Colors.white),
-        ),
-      ],
-    ),
-    body: RefreshIndicator(
+  Widget build(BuildContext context) => LoackerPage(
+    title: 'Order History',
+    child: RefreshIndicator(
       onRefresh: _refresh,
       child: FutureBuilder<List<SaleHistory>>(
         future: _sales,
@@ -142,22 +140,19 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
           }
           if (!snapshot.hasData)
             return const Center(child: CircularProgressIndicator());
-          final now = DateTime.now();
           final todaySales =
               snapshot.data!
                   .where(
-                    (sale) =>
-                        sale.createdAt.year == now.year &&
-                        sale.createdAt.month == now.month &&
-                        sale.createdAt.day == now.day,
+                    (sale) => DateUtils.isSameDay(
+                      sale.createdAt.toLocal(),
+                      _selectedDate,
+                    ),
                   )
                   .toList();
           final todayLocal =
               _local.where((sale) {
                 final date = sale.createdAt.toLocal();
-                return date.year == now.year &&
-                    date.month == now.month &&
-                    date.day == now.day;
+                return DateUtils.isSameDay(date, _selectedDate);
               }).toList();
           final sales =
               _filter == 'Today'
@@ -178,14 +173,11 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
   );
 
   List<QueuedSale> _filteredLocal() {
-    final now = DateTime.now();
     return _local.where((sale) {
       if (_filter == 'Pending Sync') return sale.status == 'PENDING';
       if (_filter == 'Today') {
         final date = sale.createdAt.toLocal();
-        return date.year == now.year &&
-            date.month == now.month &&
-            date.day == now.day;
+        return DateUtils.isSameDay(date, _selectedDate);
       }
       return true;
     }).toList();
@@ -202,24 +194,61 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
       ),
     ]..sort((a, b) => b.date.compareTo(a.date));
     return ListView(
-      padding: const EdgeInsets.all(16),
+      physics: const AlwaysScrollableScrollPhysics(),
+      padding: loackerPagePadding,
       children: [
         _filterBar(),
-        const SizedBox(height: 18),
-        const Text(
-          'Orders',
-          style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
-        ),
-        const SizedBox(height: 8),
-        if (entries.isEmpty)
-          Card(
-            child: Padding(
-              padding: const EdgeInsets.all(18),
+        const SizedBox(height: 22),
+        Row(
+          children: [
+            const Expanded(
               child: Text(
-                _filter == 'Pending Sync'
-                    ? 'No orders waiting to sync.'
-                    : 'No orders found for this view.',
+                'Orders',
+                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
               ),
+            ),
+            Flexible(
+              flex: 2,
+              child: OutlinedButton(
+                onPressed: _pickDate,
+                style: OutlinedButton.styleFrom(
+                  backgroundColor: Colors.white,
+                  foregroundColor: loackerPageInk,
+                  side: const BorderSide(color: Color(0xFFE0DADA)),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 12,
+                    vertical: 10,
+                  ),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.calendar_today_outlined, size: 19),
+                    const SizedBox(width: 8),
+                    Flexible(
+                      child: Text(
+                        _dateLabel,
+                        style: const TextStyle(fontSize: 12),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    const Icon(Icons.keyboard_arrow_down, size: 20),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 14),
+        if (entries.isEmpty)
+          LoackerCard(
+            child: Text(
+              _filter == 'Pending Sync'
+                  ? 'No orders waiting to sync.'
+                  : 'No orders found for this view.',
             ),
           ),
         ...entries.map((entry) => entry.tile),
@@ -227,10 +256,34 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     );
   }
 
+  String get _dateLabel {
+    if (_filter != 'Today') return 'All dates';
+    final date = DateFormat('dd MMM').format(_selectedDate);
+    return DateUtils.isSameDay(_selectedDate, DateTime.now())
+        ? 'Today, $date'
+        : DateFormat('dd MMM yyyy').format(_selectedDate);
+  }
+
+  Future<void> _pickDate() async {
+    final now = DateTime.now();
+    final selected = await showDatePicker(
+      context: context,
+      initialDate: _selectedDate,
+      firstDate: DateTime(2000),
+      lastDate: now,
+    );
+    if (selected != null && mounted) {
+      setState(() {
+        _selectedDate = selected;
+        _filter = 'Today';
+      });
+    }
+  }
+
   Widget _filterBar() => Container(
     padding: const EdgeInsets.all(4),
     decoration: BoxDecoration(
-      color: const Color(0xFFDCEBFF),
+      color: const Color(0xFFEDF2FF),
       borderRadius: BorderRadius.circular(28),
     ),
     child: Row(
@@ -238,35 +291,50 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
           ['Today', 'Pending Sync', 'All'].map((filter) {
             final selected = _filter == filter;
             return Expanded(
-              child: GestureDetector(
-                onTap: () => setState(() => _filter = filter),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 160),
-                  padding: const EdgeInsets.symmetric(vertical: 10),
-                  decoration: BoxDecoration(
-                    color:
-                        selected ? const Color(0xFF1157B1) : Colors.transparent,
-                    borderRadius: BorderRadius.circular(24),
-                    boxShadow:
-                        selected
-                            ? const [
-                              BoxShadow(
-                                color: Color(0x260870DF),
-                                blurRadius: 7,
-                                offset: Offset(0, 2),
-                              ),
-                            ]
-                            : null,
-                  ),
-                  child: Center(
-                    child: Text(
-                      filter,
-                      style: TextStyle(
-                        color:
-                            selected ? Colors.white : const Color(0xFF13243A),
-                        fontWeight:
-                            selected ? FontWeight.w700 : FontWeight.w500,
-                        fontSize: 12,
+              child: Semantics(
+                selected: selected,
+                button: true,
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(24),
+                  onTap:
+                      () => setState(() {
+                        _filter = filter;
+                        if (filter == 'Today')
+                          _selectedDate = DateUtils.dateOnly(DateTime.now());
+                      }),
+                  child: AnimatedContainer(
+                    duration: const Duration(milliseconds: 160),
+                    padding: const EdgeInsets.symmetric(vertical: 10),
+                    decoration: BoxDecoration(
+                      color: selected ? loackerAccent : Colors.transparent,
+                      borderRadius: BorderRadius.circular(24),
+                      boxShadow:
+                          selected
+                              ? const [
+                                BoxShadow(
+                                  color: Color(0x22B0000C),
+                                  blurRadius: 7,
+                                  offset: Offset(0, 2),
+                                ),
+                              ]
+                              : null,
+                    ),
+                    child: Center(
+                      child: Text(
+                        filter == 'Today' &&
+                                !DateUtils.isSameDay(
+                                  _selectedDate,
+                                  DateTime.now(),
+                                )
+                            ? DateFormat('dd MMM').format(_selectedDate)
+                            : filter,
+                        style: TextStyle(
+                          color:
+                              selected ? Colors.white : const Color(0xFF13243A),
+                          fontWeight:
+                              selected ? FontWeight.w700 : FontWeight.w500,
+                          fontSize: 14,
+                        ),
                       ),
                     ),
                   ),
@@ -290,61 +358,116 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
               sale.transactionId.length > 8 ? 8 : sale.transactionId.length,
             )
             .toUpperCase();
-    final products = sale.items
-        .map((item) => '${item.productName} × ${item.quantity}')
-        .join('\n');
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        isThreeLine: true,
-        title: Text('#ORD-$id'),
-        subtitle: Text(
-          '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
-        ),
-        trailing: Text(
-          currency.format(sale.totalAmount),
-          style: const TextStyle(fontWeight: FontWeight.w700),
+    final synced = sale.status == 'SYNCED';
+    final pending = sale.status == 'PENDING';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 12),
+      child: LoackerCard(
+        padding: const EdgeInsets.fromLTRB(13, 10, 10, 10),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    '#ORD-$id',
+                    style: const TextStyle(
+                      fontWeight: FontWeight.w800,
+                      fontSize: 18,
+                    ),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 125),
+                  child: LoackerBadge(
+                    label: currency.format(sale.totalAmount),
+                    fontSize: 16,
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 9),
+            ...sale.items.map(
+              (item) => Padding(
+                padding: const EdgeInsets.only(bottom: 7),
+                child: Row(
+                  children: [
+                    LoackerProductImage(
+                      imageUrl: _productImages[item.productId],
+                      size: 66,
+                    ),
+                    const SizedBox(width: 15),
+                    Expanded(
+                      child: Text(
+                        '${item.productName} × ${item.quantity}',
+                        style: const TextStyle(fontSize: 15, height: 1.25),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const Divider(height: 10, color: Color(0xFFF0EDEE)),
+            SizedBox(
+              width: double.infinity,
+              child: Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.calendar_today_outlined, size: 18),
+                      const SizedBox(width: 9),
+                      Flexible(
+                        child: Text(
+                          DateFormat(
+                            'dd MMM yyyy, hh:mm a',
+                          ).format(sale.createdAt.toLocal()),
+                          style: const TextStyle(fontSize: 12),
+                        ),
+                      ),
+                    ],
+                  ),
+                  LoackerBadge(
+                    label:
+                        synced
+                            ? 'Synced'
+                            : pending
+                            ? 'Pending Sync'
+                            : sale.status.replaceAll('_', ' '),
+                    icon:
+                        synced
+                            ? Icons.check
+                            : pending
+                            ? Icons.schedule
+                            : Icons.error_outline,
+                    color:
+                        synced
+                            ? const Color(0xFF076900)
+                            : pending
+                            ? const Color(0xFF916000)
+                            : const Color(0xFFB0000A),
+                    background:
+                        synced
+                            ? const Color(0xFFE1FFD7)
+                            : pending
+                            ? const Color(0xFFFFF2CF)
+                            : loackerBlush,
+                    fontSize: 12,
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
     );
   }
 
-  Widget _localTile(QueuedSale sale) {
-    final currency = NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹',
-      decimalDigits: 2,
-    );
-    final id =
-        sale.idempotencyKey
-            .substring(
-              0,
-              sale.idempotencyKey.length > 8 ? 8 : sale.idempotencyKey.length,
-            )
-            .toUpperCase();
-    final products = sale.items
-        .map(
-          (item) => '${item['productName'] ?? 'Product'} × ${item['quantity']}',
-        )
-        .join('\n');
-    final total = sale.items.fold<double>(0, (sum, item) {
-      final quantity = (item['quantity'] as num?)?.toDouble() ?? 0;
-      final unitPrice = (item['unitPrice'] as num?)?.toDouble() ?? 0;
-      return sum + quantity * unitPrice;
-    });
-    return Card(
-      margin: const EdgeInsets.only(bottom: 8),
-      child: ListTile(
-        isThreeLine: true,
-        title: Text('#ORD-$id'),
-        subtitle: Text(
-          '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
-        ),
-        trailing: Text(
-          currency.format(total),
-          style: const TextStyle(fontWeight: FontWeight.w700),
-        ),
-      ),
-    );
-  }
+  Widget _localTile(QueuedSale sale) => _saleTile(_historyFromLocal(sale));
 }
