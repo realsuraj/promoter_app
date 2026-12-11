@@ -10,6 +10,7 @@ import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
 import 'package:promoter_kiosk/features/sales/data/sales_sql_export.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_screen.dart';
+import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -111,7 +112,10 @@ void main() {
       await tester.pumpWidget(
         RepositoryProvider<TokenStore>.value(
           value: _Tokens(),
-          child: const MaterialApp(home: ProductsScreen()),
+          child: RepositoryProvider<ProductsRevisionCubit>.value(
+            value: ProductsRevisionCubit(),
+            child: const MaterialApp(home: ProductsScreen()),
+          ),
         ),
       );
       await tester.runAsync(
@@ -165,6 +169,7 @@ void main() {
           'checked_out_at': null,
         },
       ],
+      'locationEvents': <Map<String, Object?>>[],
     };
     final archive = ZipDecoder().decodeBytes(SalesSqlExport.zip(snapshot));
     expect(archive.files.map((file) => file.name).toSet(), {

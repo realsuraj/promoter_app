@@ -38,9 +38,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
 
   Future<List<Map<String, Object?>>> _load() async {
     final ownerId = await context.read<TokenStore>().userId();
-    return ownerId == null
-        ? []
-        : (await OfflineSalesQueue.open()).products(ownerId);
+    if (ownerId == null) return [];
+    final queue = await OfflineSalesQueue.open();
+    final profile = await queue.localProfile(ownerId);
+    final locationName = profile?['locationName']?.toString();
+    return (await queue.products(ownerId))
+        .map((product) => {...product, 'location_name': locationName})
+        .toList(growable: false);
   }
 
   Future<void> _importProducts() async {
@@ -125,7 +129,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                   leading: const Icon(Icons.inventory_2_outlined),
                   title: Text(product['name']! as String),
                   subtitle: Text(
-                    '${product['sku']} · ${product['available_quantity']} available',
+                    '${product['sku']} · ${product['available_quantity']} available at ${product['location_name'] ?? 'assigned kiosk'}',
                   ),
                   trailing: Text(money.format(product['price'])),
                 ),
