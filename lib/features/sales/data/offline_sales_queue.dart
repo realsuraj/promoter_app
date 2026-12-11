@@ -1,0 +1,1104 @@
+import 'dart:convert';
+
+import 'package:path/path.dart' as path;
+import 'package:sqflite/sqflite.dart';
+
+import '../domain/models.dart';
+
+class QueuedSale {
+  const QueuedSale({
+    required this.idempotencyKey,
+    required this.items,
+    required this.status,
+    required this.createdAt,
+    required this.attemptCount,
+    this.serverTransactionId,
+    this.syncEligible = true,
+    this.lastError,
+    this.accessId,
+  });
+
+  final String idempotencyKey;
+  final List<Map<String, Object>> items;
+  final String status;
+  final DateTime createdAt;
+  final int attemptCount;
+  final String? serverTransactionId;
+  final bool syncEligible;
+  final String? lastError;
+  final String? accessId;
+
+  factory QueuedSale.fromRow(Map<String, Object?> row) {
+    final decoded = jsonDecode(row['items_json']! as String) as List<dynamic>;
+    return QueuedSale(
+      idempotencyKey: row['idempotency_key']! as String,
+      items: decoded
+          .map((item) {
+            final value = item as Map<String, dynamic>;
+            return Map<String, Object>.from(value);
+          })
+          .toList(growable: false),
+      status: row['status']! as String,
+      createdAt: DateTime.parse(row['created_at']! as String),
+      attemptCount: row['attempt_count']! as int,
+      serverTransactionId: row['server_transaction_id'] as String?,
+      syncEligible: (row['sync_eligible'] as int? ?? 1) == 1,
+      lastError: row['last_error'] as String?,
+      accessId: row['access_id'] as String?,
+    );
+  }
+}
+
+class QueuedLocationEvent {
+  const QueuedLocationEvent({
+    required this.eventId,
+    required this.event,
+    required this.status,
+    required this.serverStatus,
+  });
+  final String eventId;
+  final Map<String, Object?> event;
+  final String status;
+  final String? serverStatus;
+
+  factory QueuedLocationEvent.fromRow(Map<String, Object?> row) =>
+      QueuedLocationEvent(
+        eventId: row['event_id']! as String,
+        event: Map<String, Object?>.from(
+          jsonDecode(row['event_json']! as String) as Map,
+        ),
+        status: row['status']! as String,
+        serverStatus: row['server_status'] as String?,
+      );
+}
+
+class OfflineAccessAccount {
+  const OfflineAccessAccount({
+    required this.ownerId,
+    required this.loginName,
+    required this.profile,
+    required this.locationId,
+    required this.locationName,
+    required this.passwordSalt,
+    required this.passwordVerifier,
+  });
+
+  final String ownerId;
+  final String loginName;
+  final Map<String, dynamic> profile;
+  final String locationId;
+  final String locationName;
+  final String passwordSalt;
+  final String passwordVerifier;
+
+  String get displayName => profile['fullName'] as String? ?? loginName;
+}
+
+class OfflineSalesQueue {
+  OfflineSalesQueue._(this._database);
+
+  final Database _database;
+
+  static Future<OfflineSalesQueue> open({String? databaseFile}) async {
+    final databasePath = await getDatabasesPath();
+    final database = await openDatabase(
+      databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
+      version: 10,
+      onCreate: (db, version) async {
+        await db.execute('''
+          CREATE TABLE queued_sales (
+            idempotency_key TEXT PRIMARY KEY,
+            owner_id TEXT NOT NULL,
+            items_json TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('PENDING', 'SYNCED', 'REJECTED', 'REQUIRES_REVIEW')),
+            created_at TEXT NOT NULL,
+            attempt_count INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT,
+            sync_eligible INTEGER NOT NULL DEFAULT 1,
+            server_transaction_id TEXT,
+            access_id TEXT
+          )
+        ''');
+        await db.execute(
+          'CREATE INDEX queued_sales_status_created_idx ON queued_sales(status, created_at)',
+        );
+        await db.execute('''
+          CREATE UNIQUE INDEX queued_sales_owner_server_id_idx
+          ON queued_sales(owner_id, server_transaction_id)
+          WHERE server_transaction_id IS NOT NULL
+        ''');
+        await db.execute('''
+          CREATE TABLE catalog_products (
+            owner_id TEXT NOT NULL,
+            product_id TEXT NOT NULL,
+            name TEXT NOT NULL,
+            sku TEXT NOT NULL,
+            price REAL NOT NULL,
+            available_quantity INTEGER NOT NULL,
+            PRIMARY KEY (owner_id, product_id)
+          )
+        ''');
+        await _createLocationEventTables(db);
+        await _createOfflineAccessTable(db);
+        await _createLocalProductsTable(db);
+        await _createSnapshotsTable(db);
+        await _createPresenceTable(db);
+      },
+      onUpgrade: (db, oldVersion, newVersion) => _upgradeSchema(db),
+    );
+    return OfflineSalesQueue._(database);
+  }
+
+  static Future<void> _upgradeSchema(DatabaseExecutor db) async {
+    final columns =
+        (await db.rawQuery(
+          'PRAGMA table_info(queued_sales)',
+        )).map((row) => row['name'] as String).toSet();
+    for (final entry
+        in {
+          'owner_id': 'TEXT',
+          'sync_eligible': 'INTEGER NOT NULL DEFAULT 1',
+          'server_transaction_id': 'TEXT',
+          'access_id': 'TEXT',
+        }.entries) {
+      if (!columns.contains(entry.key)) {
+        await db.execute(
+          'ALTER TABLE queued_sales ADD COLUMN ${entry.key} ${entry.value}',
+        );
+      }
+    }
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS catalog_products (
+        owner_id TEXT NOT NULL, product_id TEXT NOT NULL, name TEXT NOT NULL,
+        sku TEXT NOT NULL, price REAL NOT NULL, available_quantity INTEGER NOT NULL,
+        PRIMARY KEY (owner_id, product_id)
+      )
+    ''');
+    await _createLocationEventTables(db);
+    await _createOfflineAccessTable(db);
+    await _createLocalProductsTable(db);
+    await _createSnapshotsTable(db);
+    await _createPresenceTable(db);
+    final tables =
+        (await db.rawQuery(
+          "SELECT name FROM sqlite_master WHERE type = 'table'",
+        )).map((row) => row['name'] as String).toSet();
+    if (tables.contains('cached_products')) {
+      await db.execute('''
+        INSERT OR IGNORE INTO catalog_products
+        (owner_id, product_id, name, sku, price, available_quantity)
+        SELECT owner_id, product_id, name, sku, price, available_quantity FROM cached_products
+      ''');
+      await db.execute('DROP TABLE cached_products');
+    }
+    for (final legacy in ['cached_offline_access', 'legacy_local_profiles']) {
+      if (!tables.contains(legacy)) continue;
+      final legacyColumns =
+          (await db.rawQuery(
+            'PRAGMA table_info($legacy)',
+          )).map((row) => row['name'] as String).toSet();
+      final savedAt =
+          legacyColumns.contains('saved_at') ? 'saved_at' : 'cached_at';
+      await db.execute('''
+        INSERT OR IGNORE INTO local_profiles
+        (owner_id, login_name, profile_json, location_id, location_name,
+         password_salt, password_verifier, saved_at)
+        SELECT owner_id, login_name, profile_json, location_id, location_name,
+               password_salt, password_verifier, $savedAt FROM $legacy
+      ''');
+      await db.execute('DROP TABLE $legacy');
+    }
+    await _createOfflineAccessTable(db);
+    await db.execute('''
+      CREATE UNIQUE INDEX IF NOT EXISTS queued_sales_owner_server_id_idx
+      ON queued_sales(owner_id, server_transaction_id)
+      WHERE server_transaction_id IS NOT NULL
+    ''');
+  }
+
+  Future<void> enqueue({
+    required String ownerId,
+    required String idempotencyKey,
+    required List<Map<String, Object>> items,
+    bool syncEligible = true,
+  }) async {
+    await _database.transaction((transaction) async {
+      final grants = await transaction.query(
+        'local_snapshots',
+        where: 'owner_id = ? AND data_key = ?',
+        whereArgs: [ownerId, 'access_grant'],
+      );
+      if (grants.isEmpty && !syncEligible)
+        throw StateError(
+          'Import your administrator access file before recording sales.',
+        );
+      final grant =
+          grants.isEmpty
+              ? null
+              : jsonDecode(grants.single['value_json']! as String) as Map;
+      if (items.isEmpty) throw StateError('Select at least one product.');
+      await transaction.insert('queued_sales', {
+        'idempotency_key': idempotencyKey,
+        'owner_id': ownerId,
+        'items_json': jsonEncode(items),
+        'sync_eligible': grant == null && syncEligible ? 1 : 0,
+        'access_id': grant?['accessId'],
+        'status': 'PENDING',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      });
+      for (final item in items) {
+        final quantity = item['quantity'];
+        if (quantity is! int || quantity < 1)
+          throw StateError('Quantity must be positive.');
+        final assigned = await transaction.query(
+          'catalog_products',
+          where: 'owner_id = ? AND product_id = ?',
+          whereArgs: [ownerId, item['productId']],
+        );
+        if (assigned.isEmpty || item['unitPrice'] != assigned.single['price']) {
+          throw StateError(
+            'Use a product and price from your administrator catalog.',
+          );
+        }
+        final changed = await transaction.rawUpdate(
+          '''UPDATE catalog_products
+             SET available_quantity = available_quantity - ?
+             WHERE owner_id = ? AND product_id = ? AND available_quantity >= ?''',
+          [item['quantity'], ownerId, item['productId'], item['quantity']],
+        );
+        if (changed != 1) {
+          throw StateError('Assigned stock changed. Refresh and try again.');
+        }
+      }
+    });
+  }
+
+  Future<void> importAccessPackage(Map<String, dynamic> package) async {
+    final profile = Map<String, dynamic>.from(package['profile'] as Map);
+    final ownerId = profile['id']! as String;
+    await _database.transaction((transaction) async {
+      for (final raw in package['acknowledgedSales'] as List) {
+        final acknowledged = raw as Map;
+        final status = switch (acknowledged['status']) {
+          'CONFIRMED' => 'SYNCED',
+          'REJECTED' => 'REJECTED',
+          'REQUIRES_REVIEW' => 'REQUIRES_REVIEW',
+          _ => null,
+        };
+        if (status != null)
+          await transaction.update(
+            'queued_sales',
+            {'status': status, 'last_error': null},
+            where: 'owner_id = ? AND idempotency_key = ?',
+            whereArgs: [ownerId, acknowledged['saleId']],
+          );
+      }
+      final reserved = <String, int>{};
+      final pending = await transaction.query(
+        'queued_sales',
+        where: 'owner_id = ? AND status = ?',
+        whereArgs: [ownerId, 'PENDING'],
+      );
+      for (final sale in pending) {
+        for (final raw in jsonDecode(sale['items_json']! as String) as List) {
+          final item = raw as Map;
+          final productId = item['productId']! as String;
+          reserved[productId] =
+              (reserved[productId] ?? 0) + (item['quantity']! as num).toInt();
+        }
+      }
+      await transaction.delete(
+        'catalog_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      );
+      for (final raw in package['products'] as List) {
+        final product = raw as Map;
+        final available =
+            (product['availableQuantity']! as num).toInt() -
+            (reserved[product['id']] ?? 0);
+        await transaction.insert('catalog_products', {
+          'owner_id': ownerId,
+          'product_id': product['id'],
+          'name': product['name'],
+          'sku': product['sku'],
+          'price': product['sellingPrice'],
+          'available_quantity': available < 0 ? 0 : available,
+        });
+      }
+      final savedAt = DateTime.now().toUtc().toIso8601String();
+      for (final entry
+          in <String, Object>{
+            'promoter_profile': profile,
+            'access_grant': {
+              'accessId': package['accessId'],
+              'issuedAtUtc': package['issuedAtUtc'],
+            },
+          }.entries) {
+        await transaction.insert('local_snapshots', {
+          'owner_id': ownerId,
+          'data_key': entry.key,
+          'value_json': jsonEncode(entry.value),
+          'updated_at': savedAt,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+      }
+      await transaction.insert('local_profiles', {
+        'owner_id': ownerId,
+        'login_name': profile['employeeCode'],
+        'profile_json': jsonEncode(profile),
+        'location_id': profile['locationId'],
+        'location_name': profile['locationName'],
+        'password_salt': '',
+        'password_verifier': '',
+        'saved_at': savedAt,
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
+    });
+  }
+
+  Future<List<Map<String, Object?>>> presence(String ownerId) =>
+      _database.query(
+        'local_presence',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+        orderBy: 'checked_in_at DESC',
+      );
+
+  Future<void> checkIn(String ownerId, String presenceId) async {
+    await _database.transaction((transaction) async {
+      final grants = await transaction.query(
+        'local_snapshots',
+        where: 'owner_id = ? AND data_key = ?',
+        whereArgs: [ownerId, 'access_grant'],
+      );
+      final profiles = await transaction.query(
+        'local_profiles',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      );
+      if (grants.isEmpty || profiles.isEmpty)
+        throw StateError('Import an administrator access file first.');
+      final open = await transaction.query(
+        'local_presence',
+        where: 'owner_id = ? AND checked_out_at IS NULL',
+        whereArgs: [ownerId],
+      );
+      if (open.isNotEmpty)
+        throw StateError('Check out of your current presence record first.');
+      final grant = jsonDecode(grants.single['value_json']! as String) as Map;
+      await transaction.insert('local_presence', {
+        'presence_id': presenceId,
+        'owner_id': ownerId,
+        'access_id': grant['accessId'],
+        'location_id': profiles.single['location_id'],
+        'location_name': profiles.single['location_name'],
+        'checked_in_at': DateTime.now().toUtc().toIso8601String(),
+      });
+    });
+  }
+
+  Future<void> checkOut(String ownerId, String presenceId) async {
+    final changed = await _database.update(
+      'local_presence',
+      {'checked_out_at': DateTime.now().toUtc().toIso8601String()},
+      where: 'owner_id = ? AND presence_id = ? AND checked_out_at IS NULL',
+      whereArgs: [ownerId, presenceId],
+    );
+    if (changed != 1)
+      throw StateError('This presence record is already checked out.');
+  }
+
+  Future<int> nextLocationSequence(String deviceId) async =>
+      _database.transaction((transaction) async {
+        final rows = await transaction.query(
+          'location_sequence',
+          where: 'device_id = ?',
+          whereArgs: [deviceId],
+        );
+        final next =
+            rows.isEmpty ? 1 : (rows.first['last_sequence']! as int) + 1;
+        await transaction.insert('location_sequence', {
+          'device_id': deviceId,
+          'last_sequence': next,
+        }, conflictAlgorithm: ConflictAlgorithm.replace);
+        return next;
+      });
+
+  Future<void> enqueueLocationEvent({
+    required String ownerId,
+    required Map<String, Object?> event,
+  }) async {
+    final eventId = event['eventId']! as String;
+    await _database.insert('queued_location_events', {
+      'event_id': eventId,
+      'owner_id': ownerId,
+      'event_json': jsonEncode(event),
+      'captured_at': event['capturedAt'],
+      'status': 'PENDING',
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+  }
+
+  Future<List<QueuedLocationEvent>> pendingLocationEvents(
+    String ownerId, {
+    int limit = 100,
+  }) async {
+    final rows = await _database.query(
+      'queued_location_events',
+      where: 'owner_id = ? AND status = ?',
+      whereArgs: [ownerId, 'PENDING'],
+      orderBy: 'captured_at',
+      limit: limit,
+    );
+    return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
+  }
+
+  Future<DateTime?> latestLocationEventTime(String ownerId) async {
+    final rows = await _database.query(
+      'queued_location_events',
+      columns: ['captured_at'],
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'captured_at DESC',
+      limit: 1,
+    );
+    return rows.isEmpty
+        ? null
+        : DateTime.tryParse(rows.first['captured_at']! as String)?.toUtc();
+  }
+
+  Future<List<QueuedLocationEvent>> locationEvents(
+    String ownerId, {
+    int limit = 10000,
+  }) async {
+    final rows = await _database.query(
+      'queued_location_events',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'captured_at DESC',
+      limit: limit,
+    );
+    return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
+  }
+
+  Future<void> markLocationEventsProcessed(
+    Map<String, String> statusById,
+  ) async {
+    await _database.transaction((transaction) async {
+      for (final entry in statusById.entries) {
+        await transaction.update(
+          'queued_location_events',
+          {'status': 'SYNCED', 'server_status': entry.value},
+          where: 'event_id = ?',
+          whereArgs: [entry.key],
+        );
+      }
+    });
+  }
+
+  Future<void> recordLocationSyncFailure(
+    List<String> eventIds,
+    String message,
+  ) async {
+    final batch = _database.batch();
+    final safeMessage = message.substring(
+      0,
+      message.length > 1000 ? 1000 : message.length,
+    );
+    for (final id in eventIds) {
+      batch.rawUpdate(
+        '''UPDATE queued_location_events
+        SET attempt_count = attempt_count + 1, last_error = ? WHERE event_id = ? AND status = 'PENDING' ''',
+        [safeMessage, id],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
+  Future<List<QueuedSale>> pending(String ownerId) async {
+    final rows = await _database.query(
+      'queued_sales',
+      where: 'owner_id = ? AND status = ? AND sync_eligible = 1',
+      whereArgs: [ownerId, 'PENDING'],
+      orderBy: 'created_at',
+    );
+    return rows.map(QueuedSale.fromRow).toList(growable: false);
+  }
+
+  Future<List<QueuedSale>> recent(String ownerId, {int limit = 30}) async {
+    final rows = await _database.query(
+      'queued_sales',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'created_at DESC',
+      limit: limit,
+    );
+    return rows.map(QueuedSale.fromRow).toList(growable: false);
+  }
+
+  Future<SalesSummary> todaySummary(String ownerId) async {
+    final now = DateTime.now();
+    final start = DateTime(now.year, now.month, now.day).toUtc();
+    final end = DateTime(now.year, now.month, now.day + 1).toUtc();
+    final rows = await _database.query(
+      'queued_sales',
+      columns: ['items_json'],
+      where:
+          'owner_id = ? AND status != ? AND created_at >= ? AND created_at < ?',
+      whereArgs: [
+        ownerId,
+        'REJECTED',
+        start.toIso8601String(),
+        end.toIso8601String(),
+      ],
+    );
+    var revenue = 0.0;
+    var units = 0;
+    for (final row in rows) {
+      final items = jsonDecode(row['items_json']! as String) as List<dynamic>;
+      for (final rawItem in items) {
+        final item = rawItem as Map<String, dynamic>;
+        final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+        final price = (item['unitPrice'] as num?)?.toDouble() ?? 0;
+        units += quantity;
+        revenue += quantity * price;
+      }
+    }
+    return SalesSummary(todayRevenue: revenue, unitsSold: units);
+  }
+
+  Future<void> saveServerTransactionId(
+    String idempotencyKey,
+    String transactionId,
+  ) async {
+    await _database.update(
+      'queued_sales',
+      {'server_transaction_id': transactionId},
+      where: 'idempotency_key = ?',
+      whereArgs: [idempotencyKey],
+    );
+  }
+
+  Future<void> saveServerSales(
+    String ownerId,
+    List<Map<String, Object?>> sales,
+  ) async {
+    await _database.transaction((transaction) async {
+      for (final sale in sales) {
+        final transactionId = sale['transactionId'] as String?;
+        if (transactionId == null || transactionId.isEmpty) continue;
+        final items = (sale['items'] as List<dynamic>? ?? const [])
+            .map((value) => Map<String, Object>.from(value as Map))
+            .toList(growable: false);
+        final alreadyStored = await transaction.query(
+          'queued_sales',
+          columns: ['idempotency_key'],
+          where: 'owner_id = ? AND server_transaction_id = ?',
+          whereArgs: [ownerId, transactionId],
+          limit: 1,
+        );
+        if (alreadyStored.isNotEmpty) continue;
+        final unmatchedLocalSales = await transaction.query(
+          'queued_sales',
+          where:
+              'owner_id = ? AND status = ? AND sync_eligible = 1 AND server_transaction_id IS NULL AND idempotency_key NOT LIKE ?',
+          whereArgs: [ownerId, 'SYNCED', 'server:%'],
+        );
+        Map<String, Object?>? match;
+        var nearestMatch = const Duration(days: 36500);
+        final serverDate = DateTime.parse(sale['createdAt']! as String).toUtc();
+        for (final candidate in unmatchedLocalSales) {
+          final candidateItems = (jsonDecode(candidate['items_json']! as String)
+                  as List<dynamic>)
+              .map((value) => Map<String, Object>.from(value as Map))
+              .toList(growable: false);
+          if (!_sameSaleItems(items, candidateItems)) continue;
+          final candidateDate =
+              DateTime.parse(candidate['created_at']! as String).toUtc();
+          final difference = serverDate.difference(candidateDate).abs();
+          if (difference < nearestMatch) {
+            match = candidate;
+            nearestMatch = difference;
+          }
+        }
+        if (match != null) {
+          await transaction.update(
+            'queued_sales',
+            {'server_transaction_id': transactionId},
+            where: 'idempotency_key = ?',
+            whereArgs: [match['idempotency_key']],
+          );
+          continue;
+        }
+        await transaction.insert('queued_sales', {
+          'idempotency_key': 'server:$transactionId',
+          'owner_id': ownerId,
+          'items_json': jsonEncode(items),
+          'status': switch (sale['status']?.toString().toUpperCase()) {
+            'REJECTED' => 'REJECTED',
+            'REQUIRES_REVIEW' => 'REQUIRES_REVIEW',
+            _ => 'SYNCED',
+          },
+          'created_at':
+              DateTime.parse(
+                sale['createdAt']! as String,
+              ).toUtc().toIso8601String(),
+          'attempt_count': 0,
+          'sync_eligible': 0,
+          'server_transaction_id': transactionId,
+        }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      }
+    });
+  }
+
+  bool _sameSaleItems(
+    List<Map<String, Object>> left,
+    List<Map<String, Object>> right,
+  ) {
+    if (left.length != right.length) return false;
+    String signature(Map<String, Object> item) =>
+        '${item['productId']}:${item['quantity']}';
+    final leftItems = left.map(signature).toList()..sort();
+    final rightItems = right.map(signature).toList()..sort();
+    for (var index = 0; index < leftItems.length; index++) {
+      if (leftItems[index] != rightItems[index]) return false;
+    }
+    return true;
+  }
+
+  Future<void> saveSnapshot(
+    String ownerId,
+    String dataKey,
+    Object value,
+  ) async {
+    await _database.insert('local_snapshots', {
+      'owner_id': ownerId,
+      'data_key': dataKey,
+      'value_json': jsonEncode(value),
+      'updated_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<Object?> readSnapshot(String ownerId, String dataKey) async {
+    final rows = await _database.query(
+      'local_snapshots',
+      columns: ['value_json'],
+      where: 'owner_id = ? AND data_key = ?',
+      whereArgs: [ownerId, dataKey],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return jsonDecode(rows.first['value_json']! as String);
+  }
+
+  Future<void> saveProducts(
+    String ownerId,
+    List<Map<String, Object>> products,
+  ) async {
+    await _database.transaction((transaction) async {
+      await transaction.delete(
+        'catalog_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      );
+      final batch = transaction.batch();
+      for (final product in products) {
+        batch.insert('catalog_products', {
+          'owner_id': ownerId,
+          'product_id': product['id'],
+          'name': product['name'],
+          'sku': product['sku'],
+          'price': product['sellingPrice'],
+          'available_quantity': product['availableQuantity'],
+        });
+      }
+      await batch.commit(noResult: true);
+    });
+  }
+
+  Future<List<Map<String, Object?>>> products(String ownerId) =>
+      _database.query(
+        'catalog_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+        orderBy: 'name',
+      );
+
+  Future<List<Map<String, Object?>>> localProducts(String ownerId) =>
+      _database.query(
+        'local_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+        orderBy: 'name COLLATE NOCASE',
+      );
+
+  Future<void> addLocalProduct({
+    required String ownerId,
+    required String productId,
+    required String name,
+    required String sku,
+    required double price,
+    required int availableQuantity,
+  }) async {
+    throw StateError('Products can only be created by an administrator.');
+  }
+
+  Future<bool> localSkuExists(String ownerId, String sku) async {
+    final rows = await _database.query(
+      'local_products',
+      columns: ['product_id'],
+      where: 'owner_id = ? AND LOWER(sku) = LOWER(?)',
+      whereArgs: [ownerId, sku.trim()],
+      limit: 1,
+    );
+    return rows.isNotEmpty;
+  }
+
+  Future<List<Map<String, String>>> offlineLocations() async {
+    final rows = await _database.rawQuery('''
+      SELECT location_id, location_name FROM local_profiles
+      GROUP BY location_id, location_name
+      ORDER BY location_name COLLATE NOCASE
+    ''');
+    return rows
+        .map(
+          (row) => <String, String>{
+            'id': row['location_id']! as String,
+            'name': row['location_name']! as String,
+          },
+        )
+        .toList(growable: false);
+  }
+
+  Future<List<Map<String, Object?>>> cachedProductsForTesting() =>
+      _database.rawQuery('''
+        SELECT product_id, name, sku, MAX(price) AS price,
+               MAX(available_quantity) AS available_quantity
+        FROM catalog_products
+        GROUP BY product_id, name, sku
+        ORDER BY name COLLATE NOCASE
+      ''');
+
+  Future<Map<String, Object?>> exportSnapshot(String ownerId) => _database
+      .transaction((transaction) => _exportSnapshot(transaction, ownerId));
+
+  Future<Map<String, Object?>> _exportSnapshot(
+    DatabaseExecutor database,
+    String ownerId,
+  ) async {
+    final sales =
+        (await database.query(
+          'queued_sales',
+          where: 'owner_id = ?',
+          whereArgs: [ownerId],
+          orderBy: 'created_at',
+        )).map(QueuedSale.fromRow).toList();
+    final locationRows = await database.query(
+      'queued_location_events',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'captured_at',
+    );
+    final snapshots = await database.query(
+      'local_snapshots',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'data_key',
+    );
+    final profileRows = await database.query(
+      'local_profiles',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+    );
+    final profileSnapshot = snapshots.where(
+      (row) => row['data_key'] == 'promoter_profile',
+    );
+    final profile =
+        profileSnapshot.isNotEmpty
+            ? jsonDecode(profileSnapshot.first['value_json']! as String)
+            : profileRows.isEmpty
+            ? null
+            : jsonDecode(profileRows.first['profile_json']! as String);
+    return <String, Object?>{
+      'ownerId': profile is Map ? profile['id'] ?? ownerId : ownerId,
+      'presence': await database.query(
+        'local_presence',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+        orderBy: 'checked_in_at',
+      ),
+      'exportedAtUtc': DateTime.now().toUtc().toIso8601String(),
+      'profile': profile,
+      'products': await database.query(
+        'catalog_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      ),
+      'localProducts': await database.query(
+        'local_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      ),
+      'sales': sales
+          .map(
+            (sale) => <String, Object?>{
+              'saleId': sale.idempotencyKey,
+              'accessId': sale.accessId,
+              'serverTransactionId': sale.serverTransactionId,
+              'createdAtUtc': sale.createdAt.toUtc().toIso8601String(),
+              'status': sale.status,
+              'items': sale.items,
+              'attemptCount': sale.attemptCount,
+              'lastError': sale.lastError,
+            },
+          )
+          .toList(growable: false),
+      'snapshots': snapshots
+          .map(
+            (row) => <String, Object?>{
+              'key': row['data_key'],
+              'updatedAtUtc': row['updated_at'],
+              'value': jsonDecode(row['value_json']! as String),
+            },
+          )
+          .toList(growable: false),
+      'locationEvents': locationRows
+          .map(
+            (row) => <String, Object?>{
+              'eventId': row['event_id'],
+              'status': row['status'],
+              'capturedAt': row['captured_at'],
+              'event': jsonDecode(row['event_json']! as String),
+            },
+          )
+          .toList(growable: false),
+    };
+  }
+
+  Future<void> saveOfflineAccess({
+    required String ownerId,
+    required String loginName,
+    required Map<String, dynamic> profile,
+    required String locationId,
+    required String locationName,
+    required String passwordSalt,
+    required String passwordVerifier,
+  }) async {
+    await saveSnapshot(ownerId, 'promoter_profile', profile);
+    await _database.insert('local_profiles', {
+      'owner_id': ownerId,
+      'login_name': loginName.trim(),
+      'profile_json': jsonEncode(profile),
+      'location_id': locationId,
+      'location_name': locationName,
+      'password_salt': passwordSalt,
+      'password_verifier': passwordVerifier,
+      'saved_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: ConflictAlgorithm.replace);
+  }
+
+  Future<void> saveProfile(String ownerId, Map<String, dynamic> profile) async {
+    await saveSnapshot(ownerId, 'promoter_profile', profile);
+    final locationId = profile['locationId'] as String?;
+    final locationName = profile['locationName'] as String?;
+    if (locationId == null ||
+        locationName == null ||
+        locationId.isEmpty ||
+        locationName.isEmpty) {
+      await _database.delete(
+        'local_profiles',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      );
+      return;
+    }
+    await _database.update(
+      'local_profiles',
+      {
+        'profile_json': jsonEncode(profile),
+        'location_id': locationId,
+        'location_name': locationName,
+        'saved_at': DateTime.now().toUtc().toIso8601String(),
+      },
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+    );
+  }
+
+  Future<List<OfflineAccessAccount>> offlineAccessAccounts() async {
+    final rows = await _database.rawQuery('''
+      SELECT a.* FROM local_profiles a
+      ORDER BY a.location_name COLLATE NOCASE, a.login_name COLLATE NOCASE
+    ''');
+    return rows.map(_offlineAccessAccount).toList(growable: false);
+  }
+
+  Future<OfflineAccessAccount?> offlineAccessAccount({
+    required String loginName,
+    required String locationId,
+  }) async {
+    final rows = await _database.query(
+      'local_profiles',
+      where: 'lower(login_name) = lower(?) AND location_id = ?',
+      whereArgs: [loginName.trim(), locationId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return _offlineAccessAccount(rows.first);
+  }
+
+  Future<Map<String, dynamic>?> localProfile(String ownerId) async {
+    final snapshot = await readSnapshot(ownerId, 'promoter_profile');
+    if (snapshot is Map) return Map<String, dynamic>.from(snapshot);
+    final rows = await _database.query(
+      'local_profiles',
+      columns: ['profile_json'],
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return Map<String, dynamic>.from(
+      jsonDecode(rows.first['profile_json']! as String) as Map,
+    );
+  }
+
+  OfflineAccessAccount _offlineAccessAccount(Map<String, Object?> row) =>
+      OfflineAccessAccount(
+        ownerId: row['owner_id']! as String,
+        loginName: row['login_name']! as String,
+        profile: Map<String, dynamic>.from(
+          jsonDecode(row['profile_json']! as String) as Map,
+        ),
+        locationId: row['location_id']! as String,
+        locationName: row['location_name']! as String,
+        passwordSalt: row['password_salt']! as String,
+        passwordVerifier: row['password_verifier']! as String,
+      );
+
+  Future<void> markSynced(String idempotencyKey) async {
+    await _database.update(
+      'queued_sales',
+      {'status': 'SYNCED', 'last_error': null},
+      where: 'idempotency_key = ?',
+      whereArgs: [idempotencyKey],
+    );
+  }
+
+  Future<void> recordFailure(String idempotencyKey, String message) async {
+    await _database.rawUpdate(
+      '''
+        UPDATE queued_sales SET attempt_count = attempt_count + 1, last_error = ?
+        WHERE idempotency_key = ? AND status = 'PENDING'
+      ''',
+      [
+        message.substring(0, message.length > 1000 ? 1000 : message.length),
+        idempotencyKey,
+      ],
+    );
+  }
+
+  Future<void> markRejected(String idempotencyKey, String message) =>
+      _markTerminal(idempotencyKey, 'REJECTED', message);
+
+  Future<void> markForReview(String idempotencyKey, String message) =>
+      _markTerminal(idempotencyKey, 'REQUIRES_REVIEW', message);
+
+  Future<void> _markTerminal(String key, String status, String message) async {
+    await _database.rawUpdate(
+      '''
+      UPDATE queued_sales SET status = ?, attempt_count = attempt_count + 1, last_error = ?
+      WHERE idempotency_key = ? AND status = 'PENDING'
+    ''',
+      [
+        status,
+        message.substring(0, message.length > 1000 ? 1000 : message.length),
+        key,
+      ],
+    );
+  }
+
+  Future<void> close() => _database.close();
+
+  static Future<void> _createPresenceTable(DatabaseExecutor db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS local_presence (
+      presence_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, access_id TEXT NOT NULL,
+      location_id TEXT NOT NULL, location_name TEXT NOT NULL,
+      checked_in_at TEXT NOT NULL, checked_out_at TEXT
+    )''');
+    await db.execute(
+      '''CREATE UNIQUE INDEX IF NOT EXISTS local_presence_open_idx
+      ON local_presence(owner_id) WHERE checked_out_at IS NULL''',
+    );
+  }
+
+  static Future<void> _createLocationEventTables(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS queued_location_events (
+        event_id TEXT PRIMARY KEY,
+        owner_id TEXT NOT NULL,
+        event_json TEXT NOT NULL,
+        captured_at TEXT NOT NULL,
+        status TEXT NOT NULL CHECK (status IN ('PENDING', 'SYNCED')),
+        server_status TEXT,
+        created_at TEXT NOT NULL,
+        attempt_count INTEGER NOT NULL DEFAULT 0,
+        last_error TEXT
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS queued_location_events_owner_status_idx ON queued_location_events(owner_id, status, captured_at)',
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS location_sequence (
+        device_id TEXT PRIMARY KEY,
+        last_sequence INTEGER NOT NULL CHECK (last_sequence >= 0)
+      )
+    ''');
+  }
+
+  static Future<void> _createOfflineAccessTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_profiles (
+        owner_id TEXT PRIMARY KEY,
+        login_name TEXT NOT NULL,
+        profile_json TEXT NOT NULL,
+        location_id TEXT NOT NULL,
+        location_name TEXT NOT NULL,
+        password_salt TEXT NOT NULL,
+        password_verifier TEXT NOT NULL,
+        saved_at TEXT NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS local_profiles_location_idx ON local_profiles(location_id, login_name)',
+    );
+  }
+
+  static Future<void> _createLocalProductsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_products (
+        owner_id TEXT NOT NULL,
+        product_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        sku TEXT NOT NULL COLLATE NOCASE,
+        price REAL NOT NULL CHECK (price >= 0),
+        available_quantity INTEGER NOT NULL CHECK (available_quantity >= 0),
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (owner_id, product_id),
+        UNIQUE (owner_id, sku)
+      )
+    ''');
+  }
+
+  static Future<void> _createSnapshotsTable(DatabaseExecutor db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS local_snapshots (
+        owner_id TEXT NOT NULL,
+        data_key TEXT NOT NULL,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL,
+        PRIMARY KEY (owner_id, data_key)
+      )
+    ''');
+  }
+}
