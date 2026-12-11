@@ -709,8 +709,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           tile: Card(
             margin: const EdgeInsets.only(bottom: 8),
             child: ListTile(
+              isThreeLine: true,
               title: Text('#ORD-$shortId'),
-              subtitle: Text(products),
+              subtitle: Text(
+                '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
+              ),
               trailing: Text(
                 currency.format(sale.totalAmount),
                 style: const TextStyle(fontWeight: FontWeight.w700),

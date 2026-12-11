@@ -296,8 +296,11 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
+        isThreeLine: true,
         title: Text('#ORD-$id'),
-        subtitle: Text(products),
+        subtitle: Text(
+          '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
+        ),
         trailing: Text(
           currency.format(sale.totalAmount),
           style: const TextStyle(fontWeight: FontWeight.w700),
@@ -332,8 +335,11 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
+        isThreeLine: true,
         title: Text('#ORD-$id'),
-        subtitle: Text(products),
+        subtitle: Text(
+          '$products\n${DateFormat('dd MMM yyyy, hh:mm a').format(sale.createdAt.toLocal())}',
+        ),
         trailing: Text(
           currency.format(total),
           style: const TextStyle(fontWeight: FontWeight.w700),

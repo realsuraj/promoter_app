@@ -541,7 +541,7 @@ class OfflineSalesQueue {
     final end = DateTime(now.year, now.month, now.day + 1).toUtc();
     final rows = await _database.query(
       'queued_sales',
-      columns: ['items_json'],
+      columns: ['items_json', 'created_at'],
       where:
           'owner_id = ? AND status != ? AND created_at >= ? AND created_at < ?',
       whereArgs: [
@@ -554,6 +554,12 @@ class OfflineSalesQueue {
     var revenue = 0.0;
     var units = 0;
     for (final row in rows) {
+      final createdAt = DateTime.parse(row['created_at']! as String).toLocal();
+      if (createdAt.year != now.year ||
+          createdAt.month != now.month ||
+          createdAt.day != now.day) {
+        continue;
+      }
       final items = jsonDecode(row['items_json']! as String) as List<dynamic>;
       for (final rawItem in items) {
         final item = rawItem as Map<String, dynamic>;
@@ -596,7 +602,22 @@ class OfflineSalesQueue {
           whereArgs: [ownerId, transactionId],
           limit: 1,
         );
-        if (alreadyStored.isNotEmpty) continue;
+        if (alreadyStored.isNotEmpty) {
+          // Server timestamps are always UTC. Refresh previously cached rows
+          // so records saved before the API started returning an explicit Z
+          // timezone no longer land on the wrong local day.
+          await transaction.update(
+            'queued_sales',
+            {
+              'created_at': DateTime.parse(
+                sale['createdAt']! as String,
+              ).toUtc().toIso8601String(),
+            },
+            where: 'owner_id = ? AND server_transaction_id = ?',
+            whereArgs: [ownerId, transactionId],
+          );
+          continue;
+        }
         final unmatchedLocalSales = await transaction.query(
           'queued_sales',
           where:
