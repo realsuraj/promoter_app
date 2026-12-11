@@ -121,6 +121,11 @@ class AttendanceTrackingService {
     }
   }
 
+  Future<void> punchOut() async {
+    await stop();
+    await _tokens.clearPunchIn();
+  }
+
   Future<void> stop() async {
     _authorizationTimer?.cancel();
     _authorizationTimer = null;

@@ -5,6 +5,8 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
 import '../attendance/data/attendance_tracking_service.dart';
+import '../attendance/presentation/location_setup_screen.dart';
+import '../../core/security/token_store.dart';
 import '../../core/widgets/kiosk_icon.dart';
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
@@ -23,6 +25,16 @@ class _PromoterNavigationState extends State<PromoterNavigation> {
   void initState() {
     super.initState();
     unawaited(context.read<AttendanceTrackingService>().resumeIfPunchedIn());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_showLocationConsentIfNeeded());
+    });
+  }
+
+  Future<void> _showLocationConsentIfNeeded() async {
+    if (!mounted || await context.read<TokenStore>().locationConsentGiven()) {
+      return;
+    }
+    if (mounted) await showLocationConsentPrompt(context);
   }
 
   @override

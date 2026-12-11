@@ -71,6 +71,11 @@ class TokenStore {
     );
   }
 
+  Future<void> clearPunchIn() async {
+    await _storage.delete(key: _punchedInAtKey);
+    await _storage.delete(key: _punchedInShiftEndKey);
+  }
+
   Future<String> locationDeviceId() async {
     final existing = await _storage.read(key: _deviceIdKey);
     if (existing != null && existing.isNotEmpty) return existing;

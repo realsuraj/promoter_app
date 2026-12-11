@@ -17,7 +17,6 @@ import '../features/sales/presentation/sales_screen.dart';
 import '../features/sales/presentation/sales_history_screen.dart';
 import '../features/sales/presentation/products_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
-import '../features/attendance/presentation/location_setup_screen.dart';
 import '../features/navigation/promoter_navigation.dart';
 
 const _navy = Color(0xFF103661);
@@ -65,11 +64,6 @@ class _PromoterAppState extends State<PromoterApp> {
         if (auth.requiresPasswordChange) {
           return location == '/change-password' ? null : '/change-password';
         }
-        final locationConsent = await tokens.locationConsentGiven();
-        if (!locationConsent && location != '/location-setup') {
-          return '/location-setup';
-        }
-        if (locationConsent && location == '/location-setup') return '/sales';
         if (location == '/change-password' ||
             location == '/' ||
             location == '/login') {
@@ -89,10 +83,6 @@ class _PromoterAppState extends State<PromoterApp> {
         GoRoute(
           path: '/change-password',
           builder: (context, state) => const PasswordChangeScreen(),
-        ),
-        GoRoute(
-          path: '/location-setup',
-          builder: (context, state) => const LocationSetupScreen(),
         ),
         StatefulShellRoute.indexedStack(
           builder:
