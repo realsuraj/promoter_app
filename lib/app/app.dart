@@ -149,6 +149,25 @@ class _PromoterAppState extends State<PromoterApp> {
           primary: _blue,
           surface: Colors.white,
         ).copyWith(onSurface: _text),
+        snackBarTheme: SnackBarThemeData(
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: const Color(0xFFFFF7F5),
+          elevation: 4,
+          insetPadding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(16),
+            side: const BorderSide(color: _border),
+          ),
+          contentTextStyle: const TextStyle(
+            color: _text,
+            fontFamily: 'Roboto',
+            fontSize: 14,
+            height: 1.4,
+          ),
+          actionTextColor: _blue,
+          showCloseIcon: true,
+          closeIconColor: _blue,
+        ),
         textTheme: const TextTheme(
           titleLarge: TextStyle(
             fontSize: 22,

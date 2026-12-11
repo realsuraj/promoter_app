@@ -1099,6 +1099,55 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       });
     }
 
+    var inventoryDialogOpen = false;
+    Future<void> showInventoryUnavailable(
+      BuildContext sheetContext,
+      Product product,
+    ) async {
+      if (inventoryDialogOpen || !sheetContext.mounted) return;
+      inventoryDialogOpen = true;
+      FocusScope.of(sheetContext).unfocus();
+      try {
+        final clear = await showDialog<bool>(
+          context: sheetContext,
+          builder:
+              (dialogContext) => AlertDialog(
+                icon: const Icon(
+                  Icons.inventory_2_outlined,
+                  color: loackerAccent,
+                ),
+                title: Text(
+                  product.availableQuantity <= 0
+                      ? 'Product not in inventory'
+                      : 'Quantity not available',
+                ),
+                content: Text(
+                  product.availableQuantity <= 0
+                      ? '${product.name} is not available in inventory. Clear its quantity or close this popup.'
+                      : 'Only ${product.availableQuantity} units of ${product.name} are available. Clear its quantity or close this popup to adjust it.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(false),
+                    child: const Text('Close'),
+                  ),
+                  FilledButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(true),
+                    child: const Text('Clear'),
+                  ),
+                ],
+              ),
+        );
+        if (clear == true && mounted && sheetContext.mounted) {
+          quantityControllers[product.id]!.text = '0';
+          _setCartQuantity(product.id, 0);
+          updateSelectedTotal();
+        }
+      } finally {
+        inventoryDialogOpen = false;
+      }
+    }
+
     final saleIdempotencyKey = const Uuid().v4();
     var saving = false;
     await showModalBottomSheet<void>(
@@ -1202,6 +1251,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                       controller:
                                           quantityControllers[product.id],
                                       keyboardType: TextInputType.number,
+                                      inputFormatters: [
+                                        FilteringTextInputFormatter.digitsOnly,
+                                      ],
                                       textAlign: TextAlign.center,
                                       decoration: const InputDecoration(
                                         border: OutlineInputBorder(),
@@ -1211,11 +1263,19 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                         ),
                                       ),
                                       onChanged: (value) {
-                                        _setCartQuantity(
-                                          product.id,
-                                          int.tryParse(value) ?? 0,
-                                        );
+                                        final quantity =
+                                            int.tryParse(value) ?? 0;
+                                        _setCartQuantity(product.id, quantity);
                                         updateSelectedTotal();
+                                        if (quantity >
+                                            product.availableQuantity) {
+                                          unawaited(
+                                            showInventoryUnavailable(
+                                              sheetContext,
+                                              product,
+                                            ),
+                                          );
+                                        }
                                       },
                                     ),
                                   ),
@@ -1231,6 +1291,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                           quantityControllers[product.id]!;
                                       final quantity =
                                           int.tryParse(controller.text) ?? 0;
+                                      if (quantity + 1 >
+                                          product.availableQuantity) {
+                                        unawaited(
+                                          showInventoryUnavailable(
+                                            sheetContext,
+                                            product,
+                                          ),
+                                        );
+                                        return;
+                                      }
                                       controller.text =
                                           (quantity + 1).toString();
                                       _setCartQuantity(
@@ -1270,9 +1340,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                             final quantity = int.tryParse(
                               quantityControllers[product.id]!.text,
                             );
-                            if (quantity == null ||
-                                quantity < 0 ||
+                            if (quantity != null &&
+                                quantity > 0 &&
                                 quantity > product.availableQuantity) {
+                              await showInventoryUnavailable(
+                                sheetContext,
+                                product,
+                              );
+                              return;
+                            }
+                            if (quantity == null || quantity < 0) {
                               ScaffoldMessenger.of(sheetContext).showSnackBar(
                                 SnackBar(
                                   content: Text(
@@ -1748,8 +1825,35 @@ class _LocationHeaderState extends State<_LocationHeader> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: const Text(
-              'GPS did not return a recent fix. Turn on location and try again near the kiosk.',
+            content: const Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: EdgeInsets.only(top: 2),
+                  child: Icon(
+                    Icons.location_off_outlined,
+                    color: loackerAccent,
+                    size: 22,
+                  ),
+                ),
+                SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Location unavailable',
+                        style: TextStyle(fontWeight: FontWeight.w700),
+                      ),
+                      SizedBox(height: 4),
+                      Text(
+                        'GPS did not return a recent fix. Turn on location and try again near the kiosk.',
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             action: SnackBarAction(
               label: 'Retry',
