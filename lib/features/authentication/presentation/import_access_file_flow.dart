@@ -11,10 +11,10 @@ Future<bool> importAccessFileForOwner(
 }) async {
   final selection = await FilePicker.pickFiles(
     type: FileType.custom,
-    allowedExtensions: ['kiosk'],
+    allowedExtensions: ['csv'],
   );
   if (!context.mounted) return false;
-  if (selection == null || selection.isEmpty) return false;
+  if (selection.isEmpty) return false;
 
   final file = selection.single;
   final size = await file.length();
@@ -49,7 +49,7 @@ Future<String?> _askForPassword(BuildContext context) async {
       context: context,
       builder:
           (dialogContext) => AlertDialog(
-            title: const Text('Import access file'),
+            title: const Text('Import access CSV'),
             content: TextField(
               controller: controller,
               autofocus: true,

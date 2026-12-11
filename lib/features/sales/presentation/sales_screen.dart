@@ -280,8 +280,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                   ? 'Local-only sales are saved on this device. Export the CSV to share them.'
                   : 'All saved sales are synchronized.')
               : selectedOwner != signedInOwner
-              ? '$pending sale(s) remain local. Sign in as the selected promoter to sync them, or export the ZIP.'
-              : '$pending sale(s) remain saved on this device. Check the service or connection, or export the ZIP.',
+              ? '$pending sale(s) remain local. Sign in as the selected promoter to sync them, or export the CSV.'
+              : '$pending sale(s) remain saved on this device. Check the service or connection, or export the CSV.',
         ),
       ),
     );

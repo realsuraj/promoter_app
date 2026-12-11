@@ -4,7 +4,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:promoter_kiosk/features/authentication/data/access_file_codec.dart';
 import 'package:promoter_kiosk/features/authentication/data/offline_access_service.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
-import 'package:promoter_kiosk/features/sales/data/sales_sql_export.dart';
+import 'package:promoter_kiosk/core/utils/csv_codec.dart';
+import 'package:promoter_kiosk/features/sales/data/sales_csv_export.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -17,7 +18,7 @@ void main() {
   late OfflineSalesQueue queue;
 
   setUpAll(() async {
-    fixture = await File('test/fixtures/admin-access.kiosk').readAsBytes();
+    fixture = await File('test/fixtures/admin-access.csv').readAsBytes();
     issued = await AccessFileCodec.unlock(fixture, 'fixture-password');
   });
   setUp(() async {
@@ -43,15 +44,28 @@ void main() {
     );
     expect(await queue.localProfile('promoter'), isNull);
     expect(await queue.products('promoter'), isEmpty);
-    final envelope = Map<String, dynamic>.from(
-      jsonDecode(utf8.decode(fixture)) as Map,
-    );
+    const columns = [
+      'format',
+      'version',
+      'kdf',
+      'iterations',
+      'salt',
+      'nonce',
+      'ciphertext',
+    ];
+    final decoded = CsvCodec.decode(utf8.decode(fixture));
+    final envelope = Map<String, dynamic>.fromIterables(columns, decoded.last);
     final ciphertext = base64Decode(envelope['ciphertext']! as String);
     ciphertext[0] ^= 1;
     envelope['ciphertext'] = base64Encode(ciphertext);
     await expectLater(
       AccessFileCodec.unlock(
-        utf8.encode(jsonEncode(envelope)),
+        utf8.encode(
+          CsvCodec.encode([
+            columns,
+            columns.map((column) => envelope[column]).toList(),
+          ]),
+        ),
         'fixture-password',
       ),
       throwsStateError,
@@ -172,13 +186,15 @@ void main() {
       );
       final rows = await queue.presence('promoter');
       expect(rows.single['checked_out_at'], isNotNull);
-      final files = SalesSqlExport.sqlFiles(
-        await queue.exportSnapshot('promoter'),
-      );
-      expect(files.keys.toSet(), {'sales.sql', 'presence.sql'});
-      expect(files.values.join(), isNot(contains('Test Candidate')));
-      expect(files.values.join(), isNot(contains('sellingPrice')));
-      expect(files['presence.sql'], contains('presence'));
+      final csv = SalesCsvExport.encode(await queue.exportSnapshot('promoter'));
+      final csvRows = CsvCodec.decode(csv);
+      expect(csvRows.first, SalesCsvExport.columns);
+      expect(csvRows.map((row) => row.first).toSet(), {
+        'record_type',
+        'presence',
+      });
+      expect(csv, isNot(contains('Test Candidate')));
+      expect(csv, isNot(contains('sellingPrice')));
     },
   );
 }

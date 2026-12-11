@@ -1,14 +1,14 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:archive/archive.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
-import 'package:promoter_kiosk/features/sales/data/sales_sql_export.dart';
+import 'package:promoter_kiosk/core/utils/csv_codec.dart';
+import 'package:promoter_kiosk/features/sales/data/sales_csv_export.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_screen.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
 import 'package:sqflite/sqflite.dart';
@@ -135,7 +135,7 @@ void main() {
     }
   });
 
-  test('ZIP includes only sales and manual presence', () async {
+  test('CSV includes only sales and manual presence', () async {
     final snapshot = <String, Object?>{
       'ownerId': 'owner',
       'profile': {'id': 'owner', 'fullName': "O'Brien; नमस्ते"},
@@ -171,32 +171,23 @@ void main() {
       ],
       'locationEvents': <Map<String, Object?>>[],
     };
-    final archive = ZipDecoder().decodeBytes(SalesSqlExport.zip(snapshot));
-    expect(archive.files.map((file) => file.name).toSet(), {
-      'sales.sql',
-      'presence.sql',
+    final csv = SalesCsvExport.encode(snapshot);
+    final records = CsvCodec.decode(csv);
+    expect(records.first, SalesCsvExport.columns);
+    expect(records.skip(1).map((row) => row.first).toSet(), {
+      'sales',
+      'presence',
     });
-    final database = await openDatabase(inMemoryDatabasePath);
-    try {
-      for (final file in archive.files) {
-        final sql = utf8.decode(file.content as List<int>);
-        final boundary = sql.indexOf(';');
-        await database.execute(sql.substring(0, boundary));
-        await database.execute(sql.substring(boundary + 1));
-        expect(sql, isNot(contains('password_verifier')));
-      }
-      final sale = (await database.query('kiosk_export_sales')).single;
-      final items = jsonDecode(sale['items_json']! as String) as List;
-      expect(items.single['productId'], 'historical');
-      expect(items.single['productName'], "O'Brien; product\nnext");
-      expect(items.single['unitPrice'], 12.5);
-      expect(
-        (await database.query('kiosk_export_presence')).single['access_id'],
-        'issued-access',
-      );
-    } finally {
-      await database.close();
-    }
+    final sale = records.singleWhere((row) => row.first == 'sales');
+    final saleRecord = Map.fromIterables(SalesCsvExport.columns, sale);
+    final items = jsonDecode(saleRecord['items_json']!) as List;
+    expect(items.single['productId'], 'historical');
+    expect(items.single['productName'], "O'Brien; product\nnext");
+    expect(items.single['unitPrice'], 12.5);
+    final presence = records.singleWhere((row) => row.first == 'presence');
+    final presenceRecord = Map.fromIterables(SalesCsvExport.columns, presence);
+    expect(presenceRecord['access_id'], 'issued-access');
+    expect(csv, isNot(contains('password_verifier')));
   });
 
   test(

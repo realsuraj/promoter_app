@@ -6,8 +6,8 @@ plugins {
 
 android {
     namespace = "com.example.promoter_kiosk"
-    // flutter_plugin_android_lifecycle 2.0.35 requires Android API 36.
-    compileSdk = 36
+    // receive_sharing_intent 1.9.0 requires Android API 37 to compile.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {

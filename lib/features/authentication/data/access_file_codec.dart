@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'package:cryptography/cryptography.dart';
+import '../../../core/utils/csv_codec.dart';
 
 class AccessFileCodec {
   static Future<Map<String, dynamic>> unlock(
@@ -13,13 +14,35 @@ class AccessFileCodec {
       );
     }
     try {
-      final envelope = jsonDecode(utf8.decode(bytes));
-      if (envelope is! Map ||
-          envelope['format'] != 'kiosk-access' ||
+      final records = CsvCodec.decode(utf8.decode(bytes));
+      const columns = [
+        'format',
+        'version',
+        'kdf',
+        'iterations',
+        'salt',
+        'nonce',
+        'ciphertext',
+      ];
+      if (records.length != 2 ||
+          records.first.length != columns.length ||
+          records.first.join(',') != columns.join(',') ||
+          records.last.length != columns.length) {
+        throw StateError(
+          'Choose the CSV access file supplied by your administrator.',
+        );
+      }
+      final envelope = Map<String, dynamic>.fromIterables(
+        columns,
+        records.last,
+      );
+      envelope['version'] = int.tryParse(envelope['version'] as String);
+      envelope['iterations'] = int.tryParse(envelope['iterations'] as String);
+      if (envelope['format'] != 'kiosk-access' ||
           envelope['version'] != 1 ||
           envelope['kdf'] != 'PBKDF2-SHA256' ||
           envelope['iterations'] != 210000) {
-        throw StateError('This is not a supported administrator access file.');
+        throw StateError('This is not a supported administrator access CSV.');
       }
       final salt = base64Decode(envelope['salt'] as String);
       final nonce = base64Decode(envelope['nonce'] as String);
@@ -54,7 +77,7 @@ class AccessFileCodec {
       );
     } on FormatException {
       throw StateError(
-        'Choose the .kiosk access file supplied by your administrator.',
+        'Choose the CSV access file supplied by your administrator.',
       );
     } on TypeError {
       throw StateError(

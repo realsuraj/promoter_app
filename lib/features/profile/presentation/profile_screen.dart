@@ -178,7 +178,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       title: const Text('Profile & Presence'),
       actions: [
         IconButton(
-          tooltip: 'Import access file',
+          tooltip: 'Import access CSV',
           onPressed: _busy ? null : _importAccessFile,
           icon: const Icon(Icons.file_open_outlined),
         ),

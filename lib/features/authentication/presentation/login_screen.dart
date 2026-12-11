@@ -1,8 +1,12 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:dio/dio.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_svg/flutter_svg.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/kiosk_icon.dart';
@@ -20,11 +24,22 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   bool _showPassword = false;
   bool _backendDisabled = false;
+  StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
+  bool _handlingSharedFile = false;
 
   @override
   void initState() {
     super.initState();
     _loadBackendSetting();
+    _shareSubscription = ReceiveSharingIntent.instance.getMediaStream().listen(
+      _handleSharedFiles,
+    );
+    unawaited(
+      ReceiveSharingIntent.instance
+          .getInitialMedia()
+          .then(_handleSharedFiles)
+          .catchError((Object _) {}),
+    );
   }
 
   Future<void> _loadBackendSetting() async {
@@ -34,9 +49,45 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _shareSubscription?.cancel();
     _login.dispose();
     _password.dispose();
     super.dispose();
+  }
+
+  Future<void> _handleSharedFiles(List<SharedMediaFile> files) async {
+    if (_handlingSharedFile || !mounted) return;
+    final shared =
+        files.where((file) {
+          final name = file.path.toLowerCase();
+          return name.endsWith('.csv');
+        }).firstOrNull;
+    if (shared == null) return;
+    _handlingSharedFile = true;
+    try {
+      final bytes = await File(shared.path).readAsBytes();
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        barrierDismissible: false,
+        builder:
+            (_) => OfflineAccessDialog(
+              initialFile: Uint8List.fromList(bytes),
+              initialFileName: shared.path.split(Platform.pathSeparator).last,
+            ),
+      );
+      await ReceiveSharingIntent.instance.reset();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open the shared access file: $error'),
+          ),
+        );
+      }
+    } finally {
+      _handlingSharedFile = false;
+    }
   }
 
   static const _navy = Color(0xFF103661);

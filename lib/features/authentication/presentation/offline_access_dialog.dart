@@ -5,7 +5,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'bloc/auth_cubit.dart';
 
 class OfflineAccessDialog extends StatefulWidget {
-  const OfflineAccessDialog({super.key});
+  const OfflineAccessDialog({
+    super.key,
+    this.initialFile,
+    this.initialFileName,
+  });
+  final Uint8List? initialFile;
+  final String? initialFileName;
   @override
   State<OfflineAccessDialog> createState() => _OfflineAccessDialogState();
 }
@@ -19,6 +25,13 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
   bool _showPassword = false;
 
   @override
+  void initState() {
+    super.initState();
+    _file = widget.initialFile;
+    _filename = widget.initialFileName;
+  }
+
+  @override
   void dispose() {
     _password.dispose();
     super.dispose();
@@ -30,8 +43,11 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
       _error = null;
     });
     try {
-      final selection = await FilePicker.pickFiles();
-      if (selection == null || selection.isEmpty) return;
+      final selection = await FilePicker.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['csv'],
+      );
+      if (selection.isEmpty) return;
       final selected = selection.single;
       final size = await selected.length();
       if (size != null && size > 10 * 1024 * 1024)
@@ -63,7 +79,7 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
       setState(
         () =>
             _error =
-                'Import your administrator’s candidate file and enter its password.',
+                'Import your administrator’s candidate CSV and enter its password.',
       );
       return;
     }
@@ -96,13 +112,13 @@ class _OfflineAccessDialogState extends State<OfflineAccessDialog> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             const Text(
-              'Use the candidate file and password supplied by your administrator.',
+              'Use the candidate CSV and password supplied by your administrator.',
             ),
             const SizedBox(height: 16),
             OutlinedButton.icon(
               onPressed: _working ? null : _pick,
               icon: const Icon(Icons.file_open_outlined),
-              label: const Text('Import candidate file'),
+              label: const Text('Import candidate CSV'),
             ),
             if (_filename != null)
               Padding(
