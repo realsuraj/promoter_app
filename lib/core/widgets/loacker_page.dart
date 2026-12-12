@@ -91,7 +91,7 @@ class LoackerPage extends StatelessWidget {
                           const Expanded(
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: LoackerLogo(width: 123),
+                              child: PromoterLogo(width: 123),
                             ),
                           ),
                           if (actions != null)

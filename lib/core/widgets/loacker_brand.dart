@@ -7,17 +7,17 @@ const loackerRed = Color(0xFFC81020);
 const loackerInk = Color(0xFF192134);
 const loackerPaper = Color(0xFFFFFCFA);
 
-class LoackerLogo extends StatelessWidget {
-  const LoackerLogo({super.key, this.width = 130});
+class PromoterLogo extends StatelessWidget {
+  const PromoterLogo({super.key, this.width = 130});
 
   final double width;
 
   @override
   Widget build(BuildContext context) => Image.asset(
-    'assets/loacker/logo_white.png',
+    'assets/branding/promoter_logo.png',
     width: width,
     fit: BoxFit.contain,
-    semanticLabel: 'Loacker',
+    semanticLabel: 'Promoter',
   );
 }
 
@@ -118,7 +118,7 @@ class LoackerSplash extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-          colors: [Color(0xFFA90615), Color(0xFFE51A24), Color(0xFFA70513)],
+            colors: [Color(0xFFA90615), Color(0xFFE51A24), Color(0xFFA70513)],
             stops: [0, .46, 1],
           ),
         ),
@@ -138,7 +138,7 @@ class LoackerSplash extends StatelessWidget {
                   top: h * (wide ? .18 : .19),
                   left: wide ? w * .06 : (w - logoWidth) / 2,
                   width: logoWidth,
-                  child: LoackerLogo(width: logoWidth),
+                  child: PromoterLogo(width: logoWidth),
                 ),
                 Positioned(
                   top: h * (wide ? .10 : .355),
@@ -265,7 +265,7 @@ class LoackerLoginLayout extends StatelessWidget {
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: LoackerLogo(
+                  child: PromoterLogo(
                     width: math.min(
                       side ? 205 : math.min(bounds.maxWidth * .53, height),
                       240,
@@ -381,9 +381,7 @@ class LoackerLoginLayout extends StatelessWidget {
                     width: double.infinity,
                     child: Stack(
                       children: [
-                        const Positioned.fill(
-                          child: LoackerWaves(cream: true),
-                        ),
+                        const Positioned.fill(child: LoackerWaves(cream: true)),
                         Positioned(
                           right: bounds.maxWidth * .015,
                           bottom: 0,
