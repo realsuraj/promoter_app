@@ -405,9 +405,26 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                     ),
                     const SizedBox(width: 15),
                     Expanded(
-                      child: Text(
-                        '${item.productName} × ${item.quantity}',
-                        style: const TextStyle(fontSize: 15, height: 1.25),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${item.productName} × ${item.quantity}',
+                            style: const TextStyle(fontSize: 15, height: 1.25),
+                          ),
+                          for (final child in item.children)
+                            Padding(
+                              padding: const EdgeInsets.only(top: 4, left: 2),
+                              child: Text(
+                                '• ${child['productName'] ?? 'Child'} × ${child['quantity'] ?? 0}',
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  height: 1.2,
+                                  color: Colors.blueGrey,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ],

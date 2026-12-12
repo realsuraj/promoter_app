@@ -146,6 +146,14 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                     itemBuilder: (context, index) {
                       final parent = parents[index];
                       final item = _items[parent.id];
+                      final stock =
+                          parent.availableQuantity <= 0
+                              ? 'Out of stock'
+                              : '${parent.availableQuantity} packs available';
+                      final quantity =
+                          item == null
+                              ? stock
+                              : 'Selected: ${item['quantity']} packs | $stock';
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Row(
@@ -154,11 +162,7 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                               child: _ProductIdentity(
                                 product: parent,
                                 subtitle:
-                                    parent.availableQuantity <= 0
-                                        ? 'Out of stock'
-                                        : item != null
-                                        ? '${item['quantity']} pack(s) selected'
-                                        : '${parent.totalQuantity} pieces',
+                                    '${money.format(parent.price)} | ${parent.totalQuantity} pieces/pack\n$quantity',
                                 warning: parent.availableQuantity <= 0,
                               ),
                             ),
@@ -518,7 +522,7 @@ class _ProductIdentity extends StatelessWidget {
               const SizedBox(height: 3),
               Text(
                 subtitle!,
-                maxLines: 1,
+                maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
                   fontSize: 12,

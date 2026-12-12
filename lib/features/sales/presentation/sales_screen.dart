@@ -954,7 +954,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 )
                 .toUpperCase();
         final products = sale.items
-            .map((item) => '${item.productName} \u00D7 ${item.quantity}')
+            .map((item) {
+              final children = item.children.map(
+                (child) =>
+                    '  \u2022 ${child['productName'] ?? 'Child'} \u00D7 ${child['quantity'] ?? 0}',
+              );
+              return [
+                '${item.productName} \u00D7 ${item.quantity}',
+                ...children,
+              ].join('\n');
+            })
             .join('\n');
         tiles.add(
           Padding(

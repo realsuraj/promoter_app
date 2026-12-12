@@ -31,9 +31,17 @@ class _ExportPeriodDialog extends StatefulWidget {
 }
 
 class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
-  DateTime _from = DateTime.now();
-  DateTime _to = DateTime.now();
+  static const _minimumPeriod = Duration(hours: 2);
+  late DateTime _from;
+  late DateTime _to;
   String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _to = DateTime.now();
+    _from = _to.subtract(const Duration(hours: 24));
+  }
 
   Future<void> _pickDateTime(bool isStart) async {
     final current = isStart ? _from : _to;
@@ -49,17 +57,25 @@ class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
       initialTime: TimeOfDay.fromDateTime(current),
     );
     if (time == null || !mounted) return;
+    final selected = DateTime(
+      date.year,
+      date.month,
+      date.day,
+      time.hour,
+      time.minute,
+    );
     setState(() {
-      final selected = DateTime(
-        date.year,
-        date.month,
-        date.day,
-        time.hour,
-        time.minute,
-      );
       if (isStart) {
+        if (_to.difference(selected) < _minimumPeriod) {
+          _error = 'The period must be at least 2 hours.';
+          return;
+        }
         _from = selected;
       } else {
+        if (selected.difference(_from) < _minimumPeriod) {
+          _error = 'The period must be at least 2 hours.';
+          return;
+        }
         _to = selected;
       }
       _error = null;
@@ -105,10 +121,8 @@ class _ExportPeriodDialogState extends State<_ExportPeriodDialog> {
       ),
       FilledButton(
         onPressed: () {
-          if (_from.isAfter(_to)) {
-            setState(
-              () => _error = 'End date and time must be after the start.',
-            );
+          if (_to.difference(_from) < _minimumPeriod) {
+            setState(() => _error = 'The period must be at least 2 hours.');
             return;
           }
           Navigator.pop(context, ExportPeriod(from: _from, to: _to));
