@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
 
 class MainActivity : FlutterFragmentActivity() {
     private var notificationPermissionResult: MethodChannel.Result? = null
@@ -33,6 +34,24 @@ class MainActivity : FlutterFragmentActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "promoter_kiosk/attendance")
+            .setMethodCallHandler { call, result ->
+                try {
+                    when (call.method) {
+                        "start" -> {
+                            AttendanceLocationService.start(this, JSONObject(call.arguments as Map<*, *>))
+                            result.success(null)
+                        }
+                        "stop" -> {
+                            AttendanceLocationService.stop(this)
+                            result.success(null)
+                        }
+                        else -> result.notImplemented()
+                    }
+                } catch (error: Exception) {
+                    result.error("ATTENDANCE_SERVICE", error.message, null)
+                }
+            }
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "promoter_kiosk/notifications")
             .setMethodCallHandler { call, result ->
                 if (call.method != "requestAttendanceNotificationPermission") {

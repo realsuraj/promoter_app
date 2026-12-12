@@ -10,12 +10,36 @@ import '../../../core/security/token_store.dart';
 
 /// Shows the location disclosure and asks for permission without blocking the
 /// promoter from opening the app when they choose Not now.
-Future<void> showLocationConsentPrompt(BuildContext context) async {
-  await showDialog<void>(
-    context: context,
-    barrierDismissible: true,
-    builder: (_) => const _LocationConsentDialog(),
-  );
+Future<bool> showLocationConsentPrompt(BuildContext context) async {
+  return await showDialog<bool>(
+        context: context,
+        barrierDismissible: true,
+        builder: (_) => const _LocationConsentDialog(),
+      ) ??
+      false;
+}
+
+/// Check current device access even if consent was saved on an earlier visit.
+Future<bool> ensureAttendanceLocationAccess(BuildContext context) async {
+  final tokens = context.read<TokenStore>();
+  if (await tokens.locationConsentGiven() &&
+      await Geolocator.isLocationServiceEnabled() &&
+      await Geolocator.checkPermission() == LocationPermission.always &&
+      await Geolocator.getLocationAccuracy() ==
+          LocationAccuracyStatus.precise &&
+      await _requestAttendanceNotifications()) {
+    return true;
+  }
+  if (!context.mounted) return false;
+  return showLocationConsentPrompt(context);
+}
+
+Future<bool> _requestAttendanceNotifications() async {
+  if (defaultTargetPlatform != TargetPlatform.android) return true;
+  return await const MethodChannel(
+        'promoter_kiosk/notifications',
+      ).invokeMethod<bool>('requestAttendanceNotificationPermission') ??
+      false;
 }
 
 class _LocationConsentDialog extends StatefulWidget {
@@ -25,11 +49,53 @@ class _LocationConsentDialog extends StatefulWidget {
   State<_LocationConsentDialog> createState() => _LocationConsentDialogState();
 }
 
-class _LocationConsentDialogState extends State<_LocationConsentDialog> {
+class _LocationConsentDialogState extends State<_LocationConsentDialog>
+    with WidgetsBindingObserver {
   bool _working = false;
+  bool _waitingForSettings = false;
+  bool _recheckPending = false;
   String? _message;
 
-  Future<void> _allowLocation() async {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state != AppLifecycleState.resumed || !_waitingForSettings) return;
+    _waitingForSettings = false;
+    if (_working) {
+      _recheckPending = true;
+    } else {
+      unawaited(_allowLocation(openSettings: false));
+    }
+  }
+
+  Future<void> _showSettings(
+    String message, {
+    required bool openSettings,
+    bool locationServices = false,
+  }) async {
+    if (!mounted) return;
+    setState(() => _message = message);
+    if (!openSettings) return;
+    _waitingForSettings = true;
+    final opened =
+        locationServices
+            ? await Geolocator.openLocationSettings()
+            : await Geolocator.openAppSettings();
+    if (!opened) _waitingForSettings = false;
+  }
+
+  Future<void> _allowLocation({bool openSettings = true}) async {
     if (_working) return;
     final tokens = context.read<TokenStore>();
     setState(() {
@@ -39,75 +105,71 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog> {
 
     try {
       if (!await Geolocator.isLocationServiceEnabled()) {
-        await Geolocator.openLocationSettings();
-        if (mounted) {
-          setState(() {
-            _message = 'Turn on location services, then return and try again.';
-          });
-        }
+        await _showSettings(
+          'Turn on location services, then return to continue.',
+          openSettings: openSettings,
+          locationServices: true,
+        );
         return;
       }
 
       var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
+      if (permission == LocationPermission.denied && openSettings) {
         permission = await Geolocator.requestPermission();
       }
+      if (permission == LocationPermission.deniedForever) {
+        await _showSettings(
+          'Allow location access in app settings to verify attendance.',
+          openSettings: openSettings,
+        );
+        return;
+      }
       if (permission == LocationPermission.denied ||
-          permission == LocationPermission.deniedForever) {
-        await Geolocator.openAppSettings();
+          permission == LocationPermission.unableToDetermine) {
         if (mounted) {
-          setState(() {
-            _message =
-                'Allow location access in app settings to verify attendance.';
-          });
+          setState(
+            () =>
+                _message =
+                    'Location permission is required to punch in. Tap Allow location to try again.',
+          );
         }
         return;
       }
 
-      if (permission != LocationPermission.always) {
+      if (permission != LocationPermission.always && openSettings) {
         await Geolocator.requestPermission();
         permission = await Geolocator.checkPermission();
       }
       if (permission != LocationPermission.always) {
-        await Geolocator.openAppSettings();
-        if (mounted) {
-          setState(() {
-            _message = 'Choose “Allow all the time” in app location settings.';
-          });
-        }
+        await _showSettings(
+          'Choose "Allow all the time" in app location settings.',
+          openSettings: openSettings,
+        );
         return;
       }
 
       if (await Geolocator.getLocationAccuracy() !=
           LocationAccuracyStatus.precise) {
-        await Geolocator.openAppSettings();
+        await _showSettings(
+          'Enable precise location in app settings.',
+          openSettings: openSettings,
+        );
+        return;
+      }
+
+      if (!await _requestAttendanceNotifications()) {
         if (mounted) {
           setState(() {
-            _message = 'Enable precise location in app settings.';
+            _message =
+                'Allow notifications to see when attendance tracking is running.';
           });
         }
         return;
       }
 
-      if (defaultTargetPlatform == TargetPlatform.android) {
-        final notificationsAllowed =
-            await const MethodChannel(
-              'promoter_kiosk/notifications',
-            ).invokeMethod<bool>('requestAttendanceNotificationPermission') ??
-            false;
-        if (!notificationsAllowed) {
-          if (mounted) {
-            setState(() {
-              _message =
-                  'Allow notifications to see when attendance tracking is running.';
-            });
-          }
-          return;
-        }
-      }
-
+      if (!mounted) return;
       await tokens.setLocationConsentGiven();
-      if (mounted) Navigator.of(context).pop();
+      if (mounted) Navigator.of(context).pop(true);
     } catch (_) {
       if (mounted) {
         setState(() {
@@ -116,7 +178,13 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog> {
         });
       }
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted) {
+        setState(() => _working = false);
+        if (_recheckPending) {
+          _recheckPending = false;
+          unawaited(_allowLocation(openSettings: false));
+        }
+      }
     }
   }
 

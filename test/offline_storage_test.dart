@@ -190,6 +190,52 @@ void main() {
     expect(csv, isNot(contains('password_verifier')));
   });
 
+  test('GPS IN/OUT survives database reopen and presence CSV export', () async {
+    final directory = await Directory.systemTemp.createTemp('kiosk-gps-');
+    final filename = '${directory.path}/gps.db';
+    var queue = await OfflineSalesQueue.open(databaseFile: filename);
+    try {
+      for (final status in ['IN', 'OUT']) {
+        await queue.enqueueLocationEvent(
+          ownerId: 'owner',
+          event: {
+            'eventId': 'event-$status',
+            'capturedAt':
+                status == 'IN'
+                    ? '2026-12-12T09:00:00.000Z'
+                    : '2026-12-12T09:15:00.000Z',
+            'latitude': 19.076,
+            'longitude': 72.8777,
+            'accuracyMeters': 5.0,
+            'presenceStatus': status,
+            'distanceMeters': status == 'IN' ? 3.0 : 150.0,
+            'accessId': 'grant',
+            'deviceId': 'phone',
+            'sequence': status == 'IN' ? 1 : 2,
+          },
+        );
+      }
+      await queue.close();
+      queue = await OfflineSalesQueue.open(databaseFile: filename);
+      final events = await queue.locationEvents('owner');
+      expect(events.map((event) => event.presenceStatus), ['OUT', 'IN']);
+      expect(events.every((event) => event.status == 'PENDING'), isTrue);
+      expect(await queue.locationEvents('other-owner'), isEmpty);
+      await queue.markLocationEventsProcessed({'event-IN': 'WITHIN_GEOFENCE'});
+      expect((await queue.locationEvents('owner')).last.presenceStatus, 'IN');
+      final csv = CsvCodec.decode(
+        SalesCsvExport.encode(await queue.exportSnapshot('owner')),
+      );
+      final rows =
+          csv.skip(1).map((row) => Map.fromIterables(csv.first, row)).toList();
+      expect(rows.map((row) => row['presence_status']), ['IN', 'OUT']);
+      expect(rows.last['distance_meters'], '150.0');
+    } finally {
+      await queue.close();
+      await directory.delete(recursive: true);
+    }
+  });
+
   test(
     'export includes more than 10000 sales and stays account scoped',
     () async {

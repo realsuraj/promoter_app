@@ -62,6 +62,16 @@ class QueuedLocationEvent {
   final String status;
   final String? serverStatus;
 
+  String get presenceStatus {
+    final local = event['presenceStatus'];
+    if (local == 'IN' || local == 'OUT') return local! as String;
+    return switch (serverStatus) {
+      'WITHIN_GEOFENCE' => 'IN',
+      'OUTSIDE_GEOFENCE' => 'OUT',
+      _ => 'UNKNOWN',
+    };
+  }
+
   factory QueuedLocationEvent.fromRow(Map<String, Object?> row) =>
       QueuedLocationEvent(
         eventId: row['event_id']! as String,
@@ -99,6 +109,7 @@ class OfflineSalesQueue {
   OfflineSalesQueue._(this._database);
 
   final Database _database;
+  String get databasePath => _database.path;
 
   static Future<OfflineSalesQueue> open({String? databaseFile}) async {
     final databasePath = await getDatabasesPath();

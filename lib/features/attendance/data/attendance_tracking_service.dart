@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 
@@ -28,12 +30,17 @@ class AttendanceTrackingService {
   bool _recordingPosition = false;
   Stopwatch? _authorizationAge;
   Duration _authorizationLifetime = Duration.zero;
+  PromoterProfile? _trackingProfile;
+  String? _nativeConfiguration;
+  int _generation = 0;
+  static const _android = MethodChannel('promoter_kiosk/attendance');
   static const _sampleInterval = Duration(minutes: 15);
   bool get _cachedAuthorizationValid =>
       _authorizationAge != null &&
       _authorizationAge!.elapsed < _authorizationLifetime;
 
   Future<void> resumeIfPunchedIn() async {
+    _nativeConfiguration = null;
     final offlineMode =
         await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
     final ownerId = await _tokens.userId();
@@ -62,7 +69,11 @@ class AttendanceTrackingService {
     }
     _authorizationTimer = Timer.periodic(
       const Duration(seconds: 30),
-      (_) => unawaited(_refreshAuthorization()),
+      (_) => unawaited(
+        _refreshAuthorization().catchError((Object error) {
+          debugPrint('Attendance authorization refresh failed: $error');
+        }),
+      ),
     );
     await _refreshAuthorization();
   }
@@ -116,6 +127,16 @@ class AttendanceTrackingService {
             LocationAccuracyStatus.precise) {
       throw StateError('Allow precise background location before punching in.');
     }
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      final allowed = await const MethodChannel(
+        'promoter_kiosk/notifications',
+      ).invokeMethod<bool>('requestAttendanceNotificationPermission');
+      if (allowed != true) {
+        throw StateError(
+          'Allow notifications for background attendance tracking.',
+        );
+      }
+    }
 
     final punchedAt = DateTime.now().toUtc();
     final queue = await _queue;
@@ -130,7 +151,14 @@ class AttendanceTrackingService {
       }
     }
     await _tokens.savePunchIn(punchedAt, shiftEnd, presenceId: presenceId);
-    await start();
+    try {
+      await start();
+    } catch (_) {
+      await punchOut();
+      rethrow;
+    }
+    // Android collects and commits fixes in its own foreground service.
+    if (defaultTargetPlatform == TargetPlatform.android) return;
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: _locationSettings(),
@@ -159,28 +187,29 @@ class AttendanceTrackingService {
   }
 
   Future<void> stop() async {
+    _generation++;
     _authorizationTimer?.cancel();
     _authorizationTimer = null;
+    _authorizationAge = null;
     await _stopPositionStream();
   }
 
   Future<void> _refreshAuthorization() async {
     if (_checkingAuthorization || _authorizationTimer == null) return;
     _checkingAuthorization = true;
+    final generation = _generation;
     try {
       final offlineMode =
           await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
       final ownerId = await _tokens.userId();
-      if (ownerId == null) return;
+      if (ownerId == null || !await _tokens.locationConsentGiven()) {
+        await _stopPositionStream();
+        return;
+      }
       final now = DateTime.now();
       late final PromoterProfile profile;
       late final DateTime? authorizedUntil;
       if (offlineMode) {
-        if (!await _tokens.locationConsentGiven()) {
-          _authorizationAge = null;
-          await _stopPositionStream();
-          return;
-        }
         final cached = await (await _queue).localProfile(ownerId);
         if (cached == null) {
           _authorizationAge = null;
@@ -193,7 +222,8 @@ class AttendanceTrackingService {
         );
         // An anytime punch-in creates presence, but must not expand the
         // scheduled window for GPS collection while offline.
-        authorizedUntil = _localShiftEnd(profile, now);
+        authorizedUntil =
+            _localShiftEnd(profile, now) ?? _nextShiftEnd(profile, now);
       } else {
         try {
           await _syncPending(ownerId);
@@ -201,14 +231,22 @@ class AttendanceTrackingService {
           // Retry the durable queue on the next authorization refresh.
         }
         // The server schedule is the source of truth for online tracking.
-        profile = await _withLocalTargetLocation(
-          ownerId,
-          await _api.getPromoterProfile(),
-        );
+        PromoterProfile fetched;
+        try {
+          fetched = await _api.getPromoterProfile();
+          await (await _queue).saveProfile(ownerId, fetched.toJson());
+        } on DioException catch (error) {
+          final status = error.response?.statusCode;
+          if (status != null && status < 500) rethrow;
+          final cached = await (await _queue).localProfile(ownerId);
+          if (cached == null) rethrow;
+          fetched = PromoterProfile.fromJson(cached);
+        }
+        profile = await _withLocalTargetLocation(ownerId, fetched);
         authorizedUntil =
             profile.trackingAuthorized
                 ? profile.trackingAuthorizedUntil?.toLocal()
-                : _localShiftEnd(profile, now);
+                : _localShiftEnd(profile, now) ?? _nextShiftEnd(profile, now);
       }
       if (!profile.hasLocationAndShift ||
           !profile.hasGeofence ||
@@ -217,12 +255,21 @@ class AttendanceTrackingService {
         await _stopPositionStream();
         return;
       }
-      if (!await _tokens.isPunchedInFor(authorizedUntil)) {
+      final punchedShiftEnd = await _tokens.punchedInShiftEnd();
+      if (punchedShiftEnd == null ||
+          !await _tokens.isPunchedInFor(punchedShiftEnd)) {
         _authorizationAge = null;
         await _stopPositionStream();
         return;
       }
-      final lifetime = authorizedUntil.difference(now);
+      final localEnd =
+          _localShiftEnd(profile, now) ?? _nextShiftEnd(profile, now)!;
+      final until = [
+        authorizedUntil,
+        punchedShiftEnd,
+        localEnd,
+      ].reduce((a, b) => a.isBefore(b) ? a : b);
+      final lifetime = until.difference(now);
       if (lifetime <= Duration.zero) {
         _authorizationAge = null;
         await _stopPositionStream();
@@ -230,7 +277,9 @@ class AttendanceTrackingService {
       }
       _authorizationAge = Stopwatch()..start();
       _authorizationLifetime = lifetime;
-      if (!await Geolocator.isLocationServiceEnabled()) {
+      _trackingProfile = profile;
+      if (defaultTargetPlatform != TargetPlatform.android &&
+          !await Geolocator.isLocationServiceEnabled()) {
         await _stopPositionStream();
         if (!offlineMode) await _reportStatus('GPS_DISABLED');
         return;
@@ -246,6 +295,31 @@ class AttendanceTrackingService {
         if (!offlineMode) await _reportStatus('PERMISSION_REQUIRED');
         return;
       }
+      if (_authorizationTimer == null || generation != _generation) return;
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final configuration = <String, Object?>{
+          'ownerId': ownerId,
+          'databasePath': (await _queue).databasePath,
+          'deviceId': await _tokens.locationDeviceId(),
+          'accessId': await _tokens.importedAccessId(),
+          'presenceId': await _tokens.punchedPresenceId(),
+          'punchedAt': (await _tokens.punchedInAt())!.toIso8601String(),
+          'from': _shiftStart(profile, localEnd).millisecondsSinceEpoch,
+          'until': until.millisecondsSinceEpoch,
+          'latitude': profile.latitude,
+          'longitude': profile.longitude,
+          'radius': profile.geofenceRadiusMeters,
+          'locationId': profile.locationId,
+        };
+        if (_authorizationTimer == null || generation != _generation) return;
+        final encoded = jsonEncode(configuration);
+        if (encoded != _nativeConfiguration) {
+          await _android.invokeMethod<void>('start', configuration);
+          _nativeConfiguration = encoded;
+        }
+        return;
+      }
+      if (now.isBefore(_shiftStart(profile, localEnd))) return;
       if (_positionSubscription != null) return;
       _positionSubscription = Geolocator.getPositionStream(
         locationSettings: _locationSettings(),
@@ -257,11 +331,17 @@ class AttendanceTrackingService {
         },
       );
     } on DioException {
-      // Without a server response the client cannot authorize new location collection.
-      if (!_cachedAuthorizationValid) await _stopPositionStream();
+      if (!_cachedAuthorizationValid) {
+        await _stopPositionStream();
+        rethrow;
+      }
+    } on PlatformException {
+      await _stopPositionStream();
+      rethrow;
     } catch (_) {
       await _stopPositionStream();
       await _reportStatus('LOCATION_UNAVAILABLE');
+      rethrow;
     } finally {
       _checkingAuthorization = false;
     }
@@ -351,6 +431,14 @@ class AttendanceTrackingService {
       }
       final deviceId = await _tokens.locationDeviceId();
       final queue = await _queue;
+      final profile = _trackingProfile;
+      if (profile == null || !profile.hasGeofence) return;
+      final distance = Geolocator.distanceBetween(
+        position.latitude,
+        position.longitude,
+        profile.latitude!,
+        profile.longitude!,
+      );
       final sequence = await queue.nextLocationSequence(deviceId);
       final event = <String, Object?>{
         'eventId': const Uuid().v4(),
@@ -363,6 +451,11 @@ class AttendanceTrackingService {
         'deviceId': deviceId,
         'sequence': sequence,
         'accessId': await _tokens.importedAccessId(),
+        'presenceId': await _tokens.punchedPresenceId(),
+        'presenceStatus':
+            distance <= profile.geofenceRadiusMeters ? 'IN' : 'OUT',
+        'distanceMeters': distance,
+        'locationId': profile.locationId,
       };
       await queue.enqueueLocationEvent(ownerId: ownerId, event: event);
       final offlineMode =
@@ -400,7 +493,7 @@ class AttendanceTrackingService {
             : nowOfDay.compareTo(start) >= 0 && nowOfDay.compareTo(end) < 0;
     if (!active) return null;
     final shiftEndDay =
-        crossesMidnight && nowOfDay.compareTo(start) > 0
+        crossesMidnight && nowOfDay.compareTo(start) >= 0
             ? now.add(const Duration(days: 1))
             : now;
     return DateTime(
@@ -421,6 +514,20 @@ class AttendanceTrackingService {
     return now.isBefore(endToday)
         ? endToday
         : endToday.add(const Duration(days: 1));
+  }
+
+  DateTime _shiftStart(PromoterProfile profile, DateTime end) {
+    final parts = (profile.shiftStartsAt ?? '09:00').split(':');
+    final start = DateTime(
+      end.year,
+      end.month,
+      end.day,
+      int.parse(parts[0]),
+      int.parse(parts[1]),
+    );
+    return start.isBefore(end)
+        ? start
+        : DateTime(end.year, end.month, end.day - 1, start.hour, start.minute);
   }
 
   Future<void> _syncPending(String ownerId) async {
@@ -454,6 +561,10 @@ class AttendanceTrackingService {
     final subscription = _positionSubscription;
     _positionSubscription = null;
     await subscription?.cancel();
+    if (defaultTargetPlatform == TargetPlatform.android) {
+      await _android.invokeMethod<void>('stop');
+      _nativeConfiguration = null;
+    }
   }
 
   Future<void> _reportStatus(String status) async {

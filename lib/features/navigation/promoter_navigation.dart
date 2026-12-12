@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 
@@ -20,14 +21,44 @@ class PromoterNavigation extends StatefulWidget {
   State<PromoterNavigation> createState() => _PromoterNavigationState();
 }
 
-class _PromoterNavigationState extends State<PromoterNavigation> {
+class _PromoterNavigationState extends State<PromoterNavigation>
+    with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
-    unawaited(context.read<AttendanceTrackingService>().resumeIfPunchedIn());
+    WidgetsBinding.instance.addObserver(this);
+    unawaited(_resumeTracking());
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_showLocationConsentIfNeeded());
     });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_resumeTracking());
+    }
+  }
+
+  Future<void> _resumeTracking() async {
+    try {
+      await context.read<AttendanceTrackingService>().resumeIfPunchedIn();
+    } catch (error) {
+      if (!mounted) return;
+      final detail =
+          error is PlatformException ? error.message : error.toString();
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Attendance tracking could not resume. $detail'),
+        ),
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
   }
 
   Future<void> _showLocationConsentIfNeeded() async {

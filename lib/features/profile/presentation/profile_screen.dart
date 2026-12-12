@@ -20,16 +20,39 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+class _ProfileScreenState extends State<ProfileScreen>
+    with WidgetsBindingObserver {
   late Future<Map<String, Object?>> _data;
+  Timer? _refreshTimer;
   bool _busy = false;
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _data = _load();
+    _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (mounted &&
+          WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        setState(() => _data = _load(refreshRemote: false));
+      }
+    });
   }
 
-  Future<Map<String, Object?>> _load() async {
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed && mounted) {
+      setState(() => _data = _load(refreshRemote: false));
+    }
+  }
+
+  @override
+  void dispose() {
+    _refreshTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  Future<Map<String, Object?>> _load({bool refreshRemote = true}) async {
     final tokens = context.read<TokenStore>();
     final api = context.read<ApiClient>();
     final ownerId = await tokens.userId();
@@ -40,7 +63,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
     final punchedAt = await tokens.punchedInAt();
     final punchedShiftEnd = await tokens.punchedInShiftEnd();
     final queue = await OfflineSalesQueue.open();
-    if (!backendDisabled && !offlineSession) {
+    if (refreshRemote && !backendDisabled && !offlineSession) {
       try {
         final profile = await api.getPromoterProfile();
         await queue.saveProfile(ownerId, profile.toJson());
@@ -49,7 +72,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
     }
     AttendanceSnapshot? attendance;
-    if (!backendDisabled && !offlineSession) {
+    if (refreshRemote && !backendDisabled && !offlineSession) {
       try {
         attendance = await api.getAttendanceToday();
       } catch (_) {}
@@ -494,6 +517,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                       final captured = sample.event['capturedAt']?.toString();
                       final accuracy = sample.event['accuracyMeters'];
                       final result = sample.serverStatus ?? sample.status;
+                      final distance = sample.event['distanceMeters'];
                       return Card(
                         child: ListTile(
                           leading: const Icon(Icons.location_on_outlined),
@@ -503,6 +527,8 @@ class _ProfileScreenState extends State<ProfileScreen> {
                                 : _time(captured),
                           ),
                           subtitle: Text(
+                            '${sample.presenceStatus} · '
+                            '${distance is num ? '${distance.toStringAsFixed(0)} m from kiosk · ' : ''}'
                             'Accuracy ${accuracy is num ? '${accuracy.toStringAsFixed(0)} m' : 'unknown'} · $result',
                           ),
                         ),

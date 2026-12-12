@@ -23,6 +23,8 @@ class SalesCsvExport {
     'mock_location',
     'device_id',
     'sequence_number',
+    'presence_status',
+    'distance_meters',
   ];
 
   static String encode(Map<String, Object?> snapshot) {
@@ -85,6 +87,8 @@ class SalesCsvExport {
           'mock_location': event['mockLocation'],
           'device_id': event['deviceId'],
           'sequence_number': event['sequence'],
+          'presence_status': event['presenceStatus'],
+          'distance_meters': event['distanceMeters'],
         }),
       );
     }

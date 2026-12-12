@@ -19,6 +19,7 @@ import '../../../core/widgets/loacker_brand.dart';
 import '../../../core/widgets/loacker_dashboard.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
+import '../../attendance/presentation/location_setup_screen.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
 import 'export_period_dialog.dart';
@@ -187,6 +188,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     if (_punchBusy || _isPunchedIn) return;
     setState(() => _punchBusy = true);
     try {
+      if (!await ensureAttendanceLocationAccess(context) || !mounted) return;
       await context.read<AttendanceTrackingService>().punchIn();
       await _loadPunchState();
     } catch (error) {
