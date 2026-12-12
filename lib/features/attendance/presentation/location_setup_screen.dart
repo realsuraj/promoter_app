@@ -122,46 +122,70 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
-    icon: const Icon(Icons.location_on_outlined),
-    title: const Text('Enable location for attendance?'),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text(
-            'After you punch in, one precise location sample is saved every 15 minutes during your assigned shift to verify time at your kiosk. Samples stay on this device while offline. Location is not collected outside your shift.',
-          ),
-          const SizedBox(height: 12),
-          const Text(
-            'Your administrator must configure the kiosk coordinates before attendance can be verified. You can continue using the app if you choose Not now.',
-          ),
-          if (_message != null) ...[
-            const SizedBox(height: 12),
-            Text(
-              _message!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          ],
-        ],
-      ),
+    insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
+    icon: const Icon(Icons.location_on_outlined, size: 22),
+    iconPadding: const EdgeInsets.only(top: 16, bottom: 4),
+    title: const Text(
+      'Enable location for attendance?',
+      textAlign: TextAlign.center,
+      style: TextStyle(fontSize: 20),
     ),
+    titlePadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+    contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Text(
+          'Checks run every 15 minutes on shift.\n'
+          'Admin must set kiosk coordinates.',
+          style: TextStyle(fontSize: 14, height: 1.35),
+        ),
+        if (_message != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            _message!,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
+    ),
+    actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
     actions: [
-      TextButton(
-        onPressed: _working ? null : () => Navigator.of(context).pop(),
-        child: const Text('Not now'),
-      ),
-      FilledButton.icon(
-        onPressed: _working ? null : _allowLocation,
-        icon:
-            _working
-                ? const SizedBox(
-                  width: 16,
-                  height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-                : const Icon(Icons.my_location),
-        label: Text(_working ? 'Checking…' : 'Allow location'),
+      Row(
+        children: [
+          Expanded(
+            child: TextButton(
+              style: TextButton.styleFrom(minimumSize: const Size(0, 44)),
+              onPressed: _working ? null : () => Navigator.of(context).pop(),
+              child: const Text('Not now', maxLines: 1),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: FilledButton.icon(
+              style: FilledButton.styleFrom(
+                minimumSize: const Size(0, 44),
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+              ),
+              onPressed: _working ? null : _allowLocation,
+              icon:
+                  _working
+                      ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                      : const Icon(Icons.my_location, size: 18),
+              label: Text(
+                _working ? 'Checking…' : 'Allow location',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ),
+        ],
       ),
     ],
   );
