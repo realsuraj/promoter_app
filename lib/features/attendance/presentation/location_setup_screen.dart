@@ -137,8 +137,9 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog> {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         const Text(
-          'Checks run every 15 minutes on shift.\n'
-          'Admin must set kiosk coordinates.',
+          'Your location is checked every 15 minutes during your assigned shift. '
+          'Tracking stops when your shift ends. '
+          'Kiosk coordinates are needed to verify attendance.',
           style: TextStyle(fontSize: 14, height: 1.35),
         ),
         if (_message != null) ...[
