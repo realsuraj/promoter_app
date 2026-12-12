@@ -128,6 +128,22 @@ class AccessFileCodec {
       }
       final price = product['sellingPrice'];
       final stock = product['availableQuantity'];
+      final role = product['role'] ?? 'PARENT';
+      final totalQuantity = product['totalQuantity'] ?? 1;
+      final parentIds = product['parentIds'] ?? const [];
+      if (!['PARENT', 'CHILD'].contains(role) ||
+          totalQuantity is! int ||
+          totalQuantity < 1 ||
+          totalQuantity > 1000000 ||
+          parentIds is! List ||
+          parentIds.any((id) => id is! String) ||
+          parentIds.toSet().length != parentIds.length ||
+          (role == 'CHILD' && parentIds.isEmpty) ||
+          (role == 'PARENT' && parentIds.isNotEmpty)) {
+        throw StateError(
+          'The access file has invalid parent/child product data.',
+        );
+      }
       if (price is! num ||
           !price.isFinite ||
           price < 0 ||
@@ -137,6 +153,20 @@ class AccessFileCodec {
           !productIds.add(product['id'] as String) ||
           !skus.add((product['sku'] as String).toLowerCase())) {
         throw StateError('The access file has invalid or duplicate products.');
+      }
+    }
+    for (final product in products) {
+      for (final id in (product as Map)['parentIds'] as List? ?? const []) {
+        if (!products.any(
+          (parent) =>
+              parent is Map &&
+              parent['id'] == id &&
+              (parent['role'] ?? 'PARENT') == 'PARENT',
+        )) {
+          throw StateError(
+            'A child product is missing its assigned parent. Import a complete access file.',
+          );
+        }
       }
     }
     final acknowledged = package['acknowledgedSales'];

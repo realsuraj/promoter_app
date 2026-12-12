@@ -4,6 +4,7 @@ import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
 import '../domain/models.dart';
+import '../domain/pack_sale.dart';
 
 class QueuedSale {
   const QueuedSale({
@@ -103,7 +104,7 @@ class OfflineSalesQueue {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 11,
+      version: 12,
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE queued_sales (
@@ -136,6 +137,7 @@ class OfflineSalesQueue {
             price REAL NOT NULL,
             available_quantity INTEGER NOT NULL,
             image_url TEXT,
+            metadata_json TEXT NOT NULL DEFAULT '{}',
             PRIMARY KEY (owner_id, product_id)
           )
         ''');
@@ -177,11 +179,18 @@ class OfflineSalesQueue {
       )
     ''');
     final catalogColumns =
-        (await db.rawQuery('PRAGMA table_info(catalog_products)'))
-            .map((row) => row['name'] as String)
-            .toSet();
+        (await db.rawQuery(
+          'PRAGMA table_info(catalog_products)',
+        )).map((row) => row['name'] as String).toSet();
     if (!catalogColumns.contains('image_url')) {
-      await db.execute('ALTER TABLE catalog_products ADD COLUMN image_url TEXT');
+      await db.execute(
+        'ALTER TABLE catalog_products ADD COLUMN image_url TEXT',
+      );
+    }
+    if (!catalogColumns.contains('metadata_json')) {
+      await db.execute(
+        "ALTER TABLE catalog_products ADD COLUMN metadata_json TEXT NOT NULL DEFAULT '{}'",
+      );
     }
     await _createLocationEventTables(db);
     await _createOfflineAccessTable(db);
@@ -255,29 +264,19 @@ class OfflineSalesQueue {
         'status': 'PENDING',
         'created_at': DateTime.now().toUtc().toIso8601String(),
       });
-      for (final item in items) {
-        final quantity = item['quantity'];
-        if (quantity is! int || quantity < 1)
-          throw StateError('Quantity must be positive.');
-        final assigned = await transaction.query(
-          'catalog_products',
-          where: 'owner_id = ? AND product_id = ?',
-          whereArgs: [ownerId, item['productId']],
-        );
-        if (assigned.isEmpty || item['unitPrice'] != assigned.single['price']) {
-          throw StateError(
-            'Use a product and price from your administrator catalog.',
-          );
-        }
+      final assigned = await transaction.query(
+        'catalog_products',
+        where: 'owner_id = ?',
+        whereArgs: [ownerId],
+      );
+      PackSale.validate(items, assigned.map(Product.fromDatabase).toList());
+      for (final entry in PackSale.inventoryQuantities(items).entries) {
         final changed = await transaction.rawUpdate(
-          '''UPDATE catalog_products
-             SET available_quantity = available_quantity - ?
-             WHERE owner_id = ? AND product_id = ? AND available_quantity >= ?''',
-          [item['quantity'], ownerId, item['productId'], item['quantity']],
+          'UPDATE catalog_products SET available_quantity=available_quantity-? WHERE owner_id=? AND product_id=? AND available_quantity>=?',
+          [entry.value, ownerId, entry.key, entry.value],
         );
-        if (changed != 1) {
+        if (changed != 1)
           throw StateError('Assigned stock changed. Refresh and try again.');
-        }
       }
     });
   }
@@ -309,11 +308,11 @@ class OfflineSalesQueue {
         whereArgs: [ownerId, 'PENDING'],
       );
       for (final sale in pending) {
-        for (final raw in jsonDecode(sale['items_json']! as String) as List) {
-          final item = raw as Map;
-          final productId = item['productId']! as String;
-          reserved[productId] =
-              (reserved[productId] ?? 0) + (item['quantity']! as num).toInt();
+        final quantities = PackSale.inventoryQuantities(
+          jsonDecode(sale['items_json']! as String) as List,
+        );
+        for (final entry in quantities.entries) {
+          reserved[entry.key] = (reserved[entry.key] ?? 0) + entry.value;
         }
       }
       await transaction.delete(
@@ -334,6 +333,7 @@ class OfflineSalesQueue {
           'price': product['sellingPrice'],
           'available_quantity': available < 0 ? 0 : available,
           'image_url': product['imageUrl'],
+          'metadata_json': jsonEncode(product),
         });
       }
       final savedAt = DateTime.now().toUtc().toIso8601String();
@@ -717,8 +717,15 @@ class OfflineSalesQueue {
     List<Map<String, Object>> right,
   ) {
     if (left.length != right.length) return false;
-    String signature(Map<String, Object> item) =>
-        '${item['productId']}:${item['quantity']}';
+    String signature(Map<String, Object> item) {
+      final children =
+          (item['children'] as List? ?? const [])
+              .map((child) => "${child['productId']}:${child['quantity']}")
+              .toList()
+            ..sort();
+      return "${item['productId']}:${item['quantity']}:${item['unitPrice']}:$children";
+    }
+
     final leftItems = left.map(signature).toList()..sort();
     final rightItems = right.map(signature).toList()..sort();
     for (var index = 0; index < leftItems.length; index++) {
@@ -762,6 +769,20 @@ class OfflineSalesQueue {
         where: 'owner_id = ?',
         whereArgs: [ownerId],
       );
+      final reserved = <String, int>{};
+      final pending = await transaction.query(
+        'queued_sales',
+        where: 'owner_id=? AND status=?',
+        whereArgs: [ownerId, 'PENDING'],
+      );
+      for (final sale in pending) {
+        for (final entry
+            in PackSale.inventoryQuantities(
+              jsonDecode(sale['items_json']! as String) as List,
+            ).entries) {
+          reserved[entry.key] = (reserved[entry.key] ?? 0) + entry.value;
+        }
+      }
       final batch = transaction.batch();
       for (final product in products) {
         batch.insert('catalog_products', {
@@ -770,8 +791,11 @@ class OfflineSalesQueue {
           'name': product['name'],
           'sku': product['sku'],
           'price': product['sellingPrice'],
-          'available_quantity': product['availableQuantity'],
+          'available_quantity': ((product['availableQuantity'] as num).toInt() -
+                  (reserved[product['id']] ?? 0))
+              .clamp(0, 2147483647),
           'image_url': product['imageUrl'],
+          'metadata_json': jsonEncode(product),
         });
       }
       await batch.commit(noResult: true);

@@ -187,6 +187,7 @@ class SaleHistoryItem {
     required this.quantity,
     required this.unitPrice,
     required this.totalAmount,
+    this.children = const [],
   });
 
   final String? productId;
@@ -195,6 +196,7 @@ class SaleHistoryItem {
   final int quantity;
   final double unitPrice;
   final double totalAmount;
+  final List<Map<String, Object>> children;
 
   factory SaleHistoryItem.fromJson(Map<String, dynamic> json) =>
       SaleHistoryItem(
@@ -204,6 +206,10 @@ class SaleHistoryItem {
         quantity: (json['quantity'] as num?)?.toInt() ?? 0,
         unitPrice: (json['unitPrice'] as num?)?.toDouble() ?? 0,
         totalAmount: (json['totalAmount'] as num?)?.toDouble() ?? 0,
+        children:
+            (json['children'] as List? ?? const [])
+                .map((child) => Map<String, Object>.from(child as Map))
+                .toList(),
       );
 }
 

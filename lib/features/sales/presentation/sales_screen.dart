@@ -26,40 +26,7 @@ import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../domain/models.dart';
 import '../domain/promoter_models.dart';
 import 'products_revision.dart';
-
-class _ProductThumbnail extends StatelessWidget {
-  const _ProductThumbnail({this.imageUrl});
-  final String? imageUrl;
-
-  @override
-  Widget build(BuildContext context) {
-    final uri = Uri.tryParse(imageUrl ?? '');
-    if (uri == null ||
-        !uri.hasAuthority ||
-        !['http', 'https'].contains(uri.scheme)) {
-      return const SizedBox(
-        width: 56,
-        height: 56,
-        child: Icon(Icons.inventory_2_outlined),
-      );
-    }
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(6),
-      child: Image.network(
-        uri.toString(),
-        width: 56,
-        height: 56,
-        fit: BoxFit.cover,
-        errorBuilder:
-            (_, _, _) => const SizedBox(
-              width: 56,
-              height: 56,
-              child: Icon(Icons.broken_image_outlined),
-            ),
-      ),
-    );
-  }
-}
+import 'pack_sale_sheet.dart';
 
 class SalesScreen extends StatefulWidget {
   const SalesScreen({super.key});
@@ -88,6 +55,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
   final Map<String, int> _cartQuantities = <String, int>{};
+  List<Map<String, Object>> _cartItems = [];
 
   @override
   void initState() {
@@ -320,6 +288,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                           'quantity': item.quantity,
                           'unitPrice': item.unitPrice,
                           'totalAmount': item.totalAmount,
+                          'children': item.children,
                         },
                       )
                       .toList(growable: false),
@@ -353,6 +322,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             quantity: quantity,
             unitPrice: price,
             totalAmount: quantity * price,
+            children:
+                (item['children'] as List? ?? const [])
+                    .map((child) => Map<String, Object>.from(child as Map))
+                    .toList(),
           );
         })
         .toList(growable: false);
@@ -475,6 +448,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             (item) => <String, Object>{
               'productId': item['productId']!,
               'quantity': item['quantity']!,
+              'children': item['children'] ?? <Map<String, Object>>[],
             },
           )
           .toList(growable: false);
@@ -622,15 +596,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Product _productFromDatabase(Map<String, Object?> product) =>
-      Product.fromJson(<String, dynamic>{
-        'id': product['product_id'],
-        'name': product['name'],
-        'sku': product['sku'],
-        'sellingPrice': product['price'],
-        'availableQuantity': product['available_quantity'],
-        'imageUrl': product['image_url'],
-        'localOnly': product['created_at'] != null,
-      });
+      Product.fromDatabase(product);
 
   Future<List<Product>> _refreshProductsFromServer() async {
     try {
@@ -644,18 +610,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         final queue = await _offlineQueue;
         await queue.saveProducts(
           ownerId,
-          products
-              .map(
-                (product) => <String, Object>{
-                  'id': product.id,
-                  'name': product.name,
-                  'sku': product.sku,
-                  'sellingPrice': product.price,
-                  'availableQuantity': product.availableQuantity,
-                  'imageUrl': product.imageUrl ?? '',
-                },
-              )
-              .toList(),
+          products.map((product) => product.toCatalogJson()).toList(),
         );
       }
       final allProducts = await _loadLocalProducts();
@@ -1066,426 +1021,77 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     try {
       products = await _products;
     } catch (_) {
-      if (mounted) {
+      if (mounted)
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text(
-              'No online or saved product list is available for an offline sale.',
-            ),
-          ),
+          const SnackBar(content: Text('Product list could not be opened.')),
         );
-      }
       return;
     }
     if (!mounted) return;
-    if (products.isEmpty) {
+    if (!products.any((product) => !product.isChild)) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('No products are available to sell.')),
+        const SnackBar(
+          content: Text(
+            'No parent products available. Import an updated access file.',
+          ),
+        ),
       );
       return;
     }
-    final quantityControllers = {
-      for (final product in products)
-        product.id: TextEditingController(
-          text: '${_cartQuantities[product.id] ?? 0}',
-        ),
-    };
-    final selectedTotal = ValueNotifier<double>(0);
-    void updateSelectedTotal() {
-      selectedTotal.value = products.fold<double>(0, (sum, product) {
-        final quantity =
-            int.tryParse(quantityControllers[product.id]!.text) ?? 0;
-        return sum + product.price * quantity;
-      });
-    }
-
-    var inventoryDialogOpen = false;
-    Future<void> showInventoryUnavailable(
-      BuildContext sheetContext,
-      Product product,
-    ) async {
-      if (inventoryDialogOpen || !sheetContext.mounted) return;
-      inventoryDialogOpen = true;
-      FocusScope.of(sheetContext).unfocus();
-      try {
-        final clear = await showDialog<bool>(
-          context: sheetContext,
-          builder:
-              (dialogContext) => AlertDialog(
-                icon: const Icon(
-                  Icons.inventory_2_outlined,
-                  color: loackerAccent,
-                ),
-                title: Text(
-                  product.availableQuantity <= 0
-                      ? 'Product not in inventory'
-                      : 'Quantity not available',
-                ),
-                content: Text(
-                  product.availableQuantity <= 0
-                      ? '${product.name} is not available in inventory. Clear its quantity or close this popup.'
-                      : 'Only ${product.availableQuantity} units of ${product.name} are available. Clear its quantity or close this popup to adjust it.',
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(false),
-                    child: const Text('Close'),
-                  ),
-                  FilledButton(
-                    onPressed: () => Navigator.of(dialogContext).pop(true),
-                    child: const Text('Clear'),
-                  ),
-                ],
-              ),
-        );
-        if (clear == true && mounted && sheetContext.mounted) {
-          quantityControllers[product.id]!.text = '0';
-          _setCartQuantity(product.id, 0);
-          updateSelectedTotal();
-        }
-      } finally {
-        inventoryDialogOpen = false;
-      }
-    }
-
     final saleIdempotencyKey = const Uuid().v4();
-    var saving = false;
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
       useRootNavigator: true,
-      backgroundColor: Theme.of(context).colorScheme.surface,
+      useSafeArea: true,
       builder:
-          (sheetContext) => _SaleSheetLifecycle(
-            controllers: quantityControllers.values.toList(growable: false),
-            selectedTotal: selectedTotal,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                16,
-                16,
-                16,
-                MediaQuery.of(sheetContext).viewInsets.bottom + 12,
-              ),
-              child: SafeArea(
-                child: ConstrainedBox(
-                  constraints: BoxConstraints(
-                    maxHeight: MediaQuery.of(sheetContext).size.height * 0.9,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      const Text(
-                        'Record a sale',
-                        style: TextStyle(
-                          fontSize: 20,
-                          fontWeight: FontWeight.w700,
-                        ),
+          (_) => PackSaleSheet(
+            products: products,
+            initialItems: _cartItems,
+            onChanged: (items) {
+              if (!mounted) return;
+              setState(() {
+                _cartItems = items;
+                _cartQuantities
+                  ..clear()
+                  ..addEntries(
+                    items.map(
+                      (item) => MapEntry(
+                        item['productId']! as String,
+                        item['quantity']! as int,
                       ),
-                      const SizedBox(height: 8),
-                      const Text('Choose quantities for this sale.'),
-                      const SizedBox(height: 12),
-                      Expanded(
-                        child: ListView.separated(
-                          keyboardDismissBehavior:
-                              ScrollViewKeyboardDismissBehavior.onDrag,
-                          itemCount: products.length,
-                          separatorBuilder:
-                              (context, index) => const Divider(height: 1),
-                          itemBuilder: (context, index) {
-                            final product = products[index];
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 8),
-                              child: Row(
-                                children: [
-                                  _ProductThumbnail(imageUrl: product.imageUrl),
-                                  const SizedBox(width: 12),
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          product.name,
-                                          maxLines: 2,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontWeight: FontWeight.w600,
-                                          ),
-                                        ),
-                                        Text(
-                                          '${product.availableQuantity} available',
-                                          style:
-                                              Theme.of(
-                                                sheetContext,
-                                              ).textTheme.bodySmall,
-                                        ),
-                                      ],
-                                    ),
-                                  ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 36,
-                                      height: 40,
-                                    ),
-                                    tooltip: 'Decrease quantity',
-                                    onPressed: () {
-                                      final controller =
-                                          quantityControllers[product.id]!;
-                                      final quantity =
-                                          int.tryParse(controller.text) ?? 0;
-                                      controller.text =
-                                          (quantity > 0 ? quantity - 1 : 0)
-                                              .toString();
-                                      _setCartQuantity(
-                                        product.id,
-                                        quantity - 1,
-                                      );
-                                      updateSelectedTotal();
-                                    },
-                                    icon: const KioskIcon('minus'),
-                                  ),
-                                  SizedBox(
-                                    width: 44,
-                                    child: TextField(
-                                      controller:
-                                          quantityControllers[product.id],
-                                      keyboardType: TextInputType.number,
-                                      inputFormatters: [
-                                        FilteringTextInputFormatter.digitsOnly,
-                                      ],
-                                      textAlign: TextAlign.center,
-                                      decoration: const InputDecoration(
-                                        border: OutlineInputBorder(),
-                                        isDense: true,
-                                        contentPadding: EdgeInsets.symmetric(
-                                          vertical: 10,
-                                        ),
-                                      ),
-                                      onChanged: (value) {
-                                        final quantity =
-                                            int.tryParse(value) ?? 0;
-                                        _setCartQuantity(product.id, quantity);
-                                        updateSelectedTotal();
-                                        if (quantity >
-                                            product.availableQuantity) {
-                                          unawaited(
-                                            showInventoryUnavailable(
-                                              sheetContext,
-                                              product,
-                                            ),
-                                          );
-                                        }
-                                      },
-                                    ),
-                                  ),
-                                  IconButton(
-                                    visualDensity: VisualDensity.compact,
-                                    constraints: const BoxConstraints.tightFor(
-                                      width: 36,
-                                      height: 40,
-                                    ),
-                                    tooltip: 'Increase quantity',
-                                    onPressed: () {
-                                      final controller =
-                                          quantityControllers[product.id]!;
-                                      final quantity =
-                                          int.tryParse(controller.text) ?? 0;
-                                      if (quantity + 1 >
-                                          product.availableQuantity) {
-                                        unawaited(
-                                          showInventoryUnavailable(
-                                            sheetContext,
-                                            product,
-                                          ),
-                                        );
-                                        return;
-                                      }
-                                      controller.text =
-                                          (quantity + 1).toString();
-                                      _setCartQuantity(
-                                        product.id,
-                                        quantity + 1,
-                                      );
-                                      updateSelectedTotal();
-                                    },
-                                    icon: const KioskIcon('plus'),
-                                  ),
-                                ],
-                              ),
-                            );
-                          },
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      ValueListenableBuilder<double>(
-                        valueListenable: selectedTotal,
-                        builder:
-                            (context, total, _) => Padding(
-                              padding: const EdgeInsets.only(bottom: 12),
-                              child: Text(
-                                'Transaction total: ${NumberFormat.currency(locale: 'en_IN', symbol: '\u20B9', decimalDigits: 2).format(total)}',
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 16,
-                                ),
-                              ),
-                            ),
-                      ),
-                      FilledButton(
-                        onPressed: () async {
-                          if (saving) return;
-                          final items = <Map<String, Object>>[];
-                          for (final product in products) {
-                            final quantity = int.tryParse(
-                              quantityControllers[product.id]!.text,
-                            );
-                            if (quantity != null &&
-                                quantity > 0 &&
-                                quantity > product.availableQuantity) {
-                              await showInventoryUnavailable(
-                                sheetContext,
-                                product,
-                              );
-                              return;
-                            }
-                            if (quantity == null || quantity < 0) {
-                              ScaffoldMessenger.of(sheetContext).showSnackBar(
-                                SnackBar(
-                                  content: Text(
-                                    _hasNetwork
-                                        ? 'Enter 0 to ${product.availableQuantity} for ${product.name}.'
-                                        : 'Enter a whole non-negative quantity for ${product.name}.',
-                                  ),
-                                ),
-                              );
-                              return;
-                            }
-                            if (quantity > 0) {
-                              items.add({
-                                'productId': product.id,
-                                'quantity': quantity,
-                                'productName': product.name,
-                                'sku': product.sku,
-                                'unitPrice': product.price,
-                                'localOnly': product.localOnly,
-                              });
-                            }
-                          }
-                          if (items.isEmpty) {
-                            ScaffoldMessenger.of(sheetContext).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'Enter at least one product quantity.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          if (items.length > 50) {
-                            ScaffoldMessenger.of(sheetContext).showSnackBar(
-                              const SnackBar(
-                                content: Text(
-                                  'A sale can contain up to 50 products.',
-                                ),
-                              ),
-                            );
-                            return;
-                          }
-                          saving = true;
-                          try {
-                            final status = await _saveAndSyncSale(
-                              items,
-                              saleIdempotencyKey,
-                            );
-                            if (!mounted || !sheetContext.mounted) return;
-                            Navigator.pop(sheetContext);
-                            setState(_refresh);
-                            _cartQuantities.clear();
-                            setState(() {});
-                            final message = switch (status) {
-                              'SYNCED' => 'Sale recorded and synchronized.',
-                              'LOCAL_ONLY' =>
-                                'Sale saved. Export sales and presence separately for your administrator.',
-                              'REQUIRES_REVIEW' =>
-                                'Sale needs administrator review. Check its status in History.',
-                              'REJECTED' =>
-                                'Sale was rejected by the server. Check its status in History.',
-                              'PENDING' =>
-                                'Sync failed. The sale is saved on this device and will retry later.',
-                              _ =>
-                                'Sale status is unknown. Check History before trying again.',
-                            };
-                            final offlineMode =
-                                await _tokens.isOfflineSession() ||
-                                await _tokens.isBackendDisabled();
-                            if (!(offlineMode &&
-                                (status == 'LOCAL_ONLY' ||
-                                    status == 'PENDING'))) {
-                              ScaffoldMessenger.of(
-                                context,
-                              ).showSnackBar(SnackBar(content: Text(message)));
-                            }
-                          } catch (error) {
-                            if (sheetContext.mounted) {
-                              ScaffoldMessenger.of(sheetContext).showSnackBar(
-                                SnackBar(content: Text(error.toString())),
-                              );
-                            }
-                          } finally {
-                            saving = false;
-                          }
-                        },
-                        child: const Text('Save sale'),
-                      ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
+                    ),
+                  );
+              });
+            },
+            onSave: (items) async {
+              final status = await _saveAndSyncSale(items, saleIdempotencyKey);
+              if (!mounted) return;
+              setState(() {
+                _cartItems = [];
+                _cartQuantities.clear();
+                _refresh();
+              });
+              final offline =
+                  await _tokens.isOfflineSession() ||
+                  await _tokens.isBackendDisabled();
+              if (!mounted ||
+                  (offline && (status == 'LOCAL_ONLY' || status == 'PENDING')))
+                return;
+              final message = switch (status) {
+                'SYNCED' => 'Sale recorded and synchronized.',
+                'REJECTED' => 'Sale rejected. Check History for details.',
+                'REQUIRES_REVIEW' =>
+                  'Sale needs administrator review. Check History.',
+                _ => 'Sale saved on this device for sync or export.',
+              };
+              ScaffoldMessenger.of(
+                context,
+              ).showSnackBar(SnackBar(content: Text(message)));
+            },
           ),
     );
   }
-
-  void _setCartQuantity(String productId, int quantity) {
-    if (!mounted) return;
-    setState(() {
-      if (quantity <= 0) {
-        _cartQuantities.remove(productId);
-      } else {
-        _cartQuantities[productId] = quantity;
-      }
-    });
-  }
-}
-
-class _SaleSheetLifecycle extends StatefulWidget {
-  const _SaleSheetLifecycle({
-    required this.controllers,
-    required this.selectedTotal,
-    required this.child,
-  });
-
-  final List<TextEditingController> controllers;
-  final ValueNotifier<double> selectedTotal;
-  final Widget child;
-
-  @override
-  State<_SaleSheetLifecycle> createState() => _SaleSheetLifecycleState();
-}
-
-class _SaleSheetLifecycleState extends State<_SaleSheetLifecycle> {
-  @override
-  void dispose() {
-    for (final controller in widget.controllers) {
-      controller.dispose();
-    }
-    widget.selectedTotal.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => widget.child;
 }
 
 class _PunchElapsedTime extends StatefulWidget {

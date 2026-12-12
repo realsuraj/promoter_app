@@ -118,7 +118,7 @@ class LoackerSplash extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFFA90615), Color(0xFFE51A24), Color(0xFFA70513)],
+          colors: [Color(0xFFA90615), Color(0xFFE51A24), Color(0xFFA70513)],
             stops: [0, .46, 1],
           ),
         ),
@@ -381,7 +381,9 @@ class LoackerLoginLayout extends StatelessWidget {
                     width: double.infinity,
                     child: Stack(
                       children: [
-                        const Positioned.fill(child: LoackerWaves(cream: true)),
+                        const Positioned.fill(
+                          child: LoackerWaves(cream: true),
+                        ),
                         Positioned(
                           right: bounds.maxWidth * .015,
                           bottom: 0,

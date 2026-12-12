@@ -90,8 +90,8 @@ class PromoterBottomBar extends StatelessWidget {
               5,
               MediaQuery.sizeOf(context).height < 500 ? 6 : 8,
             ),
-            child: Row(
-              children: List.generate(4, (index) {
+            child: LayoutBuilder(
+              builder: (context, constraints) {
                 const labels = ['Sales', 'History', 'Products', 'Profile'];
                 const icons = [
                   Icons.shopping_cart_outlined,
@@ -99,77 +99,96 @@ class PromoterBottomBar extends StatelessWidget {
                   Icons.inventory_2_outlined,
                   Icons.person_outline,
                 ];
-                final selected = selectedIndex == index;
-                return Expanded(
-                  child: Semantics(
-                    selected: selected,
-                    button: true,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(18),
-                      onTap: () => onSelected(index),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: 3,
-                          vertical: 2,
-                        ),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
-                              height:
-                                  MediaQuery.sizeOf(context).height < 500
-                                      ? 26
-                                      : 32,
-                              width: 83,
-                              decoration: BoxDecoration(
-                                color:
-                                    selected
-                                        ? loackerBlush
-                                        : Colors.transparent,
-                                borderRadius: BorderRadius.circular(22),
-                              ),
-                              child:
-                                  selected && index == 2
-                                      ? const Center(
-                                        child: LoackerBoxIcon(size: 24),
-                                      )
-                                      : Icon(
-                                        icons[index],
-                                        color:
-                                            selected
-                                                ? loackerAccent
-                                                : const Color(0xFF454B62),
-                                        size:
-                                            MediaQuery.sizeOf(context).height <
-                                                    500
-                                                ? 22
-                                                : 24,
-                                      ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              labels[index],
-                              style: TextStyle(
-                                color:
-                                    selected ? loackerAccent : loackerPageInk,
-                                fontSize:
-                                    MediaQuery.sizeOf(context).height < 500
-                                        ? 11
-                                        : 12,
-                                fontWeight:
-                                    selected
-                                        ? FontWeight.w700
-                                        : FontWeight.w500,
-                              ),
-                            ),
-                          ],
+                final compact = MediaQuery.sizeOf(context).height < 500;
+                final itemWidth = constraints.maxWidth / labels.length;
+                final itemHeight = compact ? 48.0 : 56.0;
+
+                return SizedBox(
+                  height: itemHeight,
+                  child: Stack(
+                    children: [
+                      // One continuous indicator glides between tabs and
+                      // highlights both the icon and its label.
+                      AnimatedPositioned(
+                        duration: const Duration(milliseconds: 320),
+                        curve: Curves.easeInOutCubic,
+                        left: itemWidth * selectedIndex + 3,
+                        top: 1,
+                        width: itemWidth - 6,
+                        height: itemHeight - 2,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            color: loackerBlush,
+                            borderRadius: BorderRadius.circular(18),
+                          ),
                         ),
                       ),
-                    ),
+                      Row(
+                        children: List.generate(labels.length, (index) {
+                          final selected = selectedIndex == index;
+                          return Expanded(
+                            child: Semantics(
+                              selected: selected,
+                              button: true,
+                              label: labels[index],
+                              child: InkWell(
+                                borderRadius: BorderRadius.circular(18),
+                                onTap: () => onSelected(index),
+                                child: SizedBox.expand(
+                                  child: Column(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      AnimatedScale(
+                                        scale: selected ? 1.08 : 1,
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        child:
+                                            selected && index == 2
+                                                ? const LoackerBoxIcon(size: 24)
+                                                : Icon(
+                                                  icons[index],
+                                                  color:
+                                                      selected
+                                                          ? loackerAccent
+                                                          : const Color(
+                                                            0xFF454B62,
+                                                          ),
+                                                  size: compact ? 21 : 24,
+                                                ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      AnimatedDefaultTextStyle(
+                                        duration: const Duration(
+                                          milliseconds: 220,
+                                        ),
+                                        curve: Curves.easeOutCubic,
+                                        style: TextStyle(
+                                          color:
+                                              selected
+                                                  ? loackerAccent
+                                                  : loackerPageInk,
+                                          fontSize: compact ? 11 : 12,
+                                          fontWeight:
+                                              selected
+                                                  ? FontWeight.w700
+                                                  : FontWeight.w500,
+                                        ),
+                                        child: Text(labels[index]),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
+                        }),
+                      ),
+                    ],
                   ),
                 );
-              }),
+              },
             ),
           ),
         ),

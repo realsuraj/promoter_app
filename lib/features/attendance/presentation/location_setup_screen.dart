@@ -2,6 +2,8 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 
 import '../../../core/security/token_store.dart';
@@ -85,6 +87,23 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog> {
           });
         }
         return;
+      }
+
+      if (defaultTargetPlatform == TargetPlatform.android) {
+        final notificationsAllowed =
+            await const MethodChannel(
+              'promoter_kiosk/notifications',
+            ).invokeMethod<bool>('requestAttendanceNotificationPermission') ??
+            false;
+        if (!notificationsAllowed) {
+          if (mounted) {
+            setState(() {
+              _message =
+                  'Allow notifications to see when attendance tracking is running.';
+            });
+          }
+          return;
+        }
       }
 
       await tokens.setLocationConsentGiven();

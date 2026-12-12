@@ -259,10 +259,16 @@ class LoackerBadge extends StatelessWidget {
 }
 
 class LoackerProductImage extends StatelessWidget {
-  const LoackerProductImage({super.key, this.imageUrl, this.size = 74});
+  const LoackerProductImage({
+    super.key,
+    this.imageUrl,
+    this.size = 74,
+    this.fit = BoxFit.cover,
+  });
 
   final String? imageUrl;
   final double size;
+  final BoxFit fit;
 
   Widget _placeholder() => Container(
     width: size,
@@ -297,7 +303,7 @@ class LoackerProductImage extends StatelessWidget {
         uri.toString(),
         width: size,
         height: size * 1.08,
-        fit: BoxFit.cover,
+        fit: fit,
         errorBuilder: (_, _, _) => _placeholder(),
       ),
     );

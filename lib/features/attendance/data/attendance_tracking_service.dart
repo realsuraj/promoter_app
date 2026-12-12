@@ -87,16 +87,15 @@ class AttendanceTrackingService {
         ownerId,
         PromoterProfile.fromJson(cached),
       );
-      shiftEnd = _localShiftEnd(profile, now);
+      shiftEnd = _nextShiftEnd(profile, now);
     } else {
       profile = await _withLocalTargetLocation(
         ownerId,
         await _api.getPromoterProfile(),
       );
-      shiftEnd =
-          profile.trackingAuthorized
-              ? profile.trackingAuthorizedUntil?.toLocal()
-              : _localShiftEnd(profile, now);
+      // Punching in records the actual arrival time at any hour. The assigned
+      // shift still controls when GPS evidence is authorized below.
+      shiftEnd = _nextShiftEnd(profile, now);
     }
     if (!profile.hasLocationAndShift) {
       throw StateError('Ask your administrator to assign a kiosk and shift.');
@@ -107,7 +106,7 @@ class AttendanceTrackingService {
       );
     }
     if (shiftEnd == null) {
-      throw StateError('Punch in is available during your assigned shift.');
+      throw StateError('Could not determine your next shift end.');
     }
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw StateError('Turn on GPS before punching in.');
@@ -192,12 +191,9 @@ class AttendanceTrackingService {
           ownerId,
           PromoterProfile.fromJson(cached),
         );
-        final savedShiftEnd = await _tokens.punchedInShiftEnd();
-        authorizedUntil =
-            savedShiftEnd != null &&
-                    DateTime.now().toUtc().isBefore(savedShiftEnd)
-                ? savedShiftEnd.toLocal()
-                : _localShiftEnd(profile, now);
+        // An anytime punch-in creates presence, but must not expand the
+        // scheduled window for GPS collection while offline.
+        authorizedUntil = _localShiftEnd(profile, now);
       } else {
         try {
           await _syncPending(ownerId);
@@ -278,9 +274,11 @@ class AttendanceTrackingService {
         intervalDuration: _sampleInterval,
         distanceFilter: 0,
         foregroundNotificationConfig: const ForegroundNotificationConfig(
-          notificationTitle: 'Promoter attendance tracking',
+          notificationTitle: 'Attendance tracking is active',
           notificationText:
-              'One location sample is recorded every 15 minutes during your assigned shift.',
+              'This device is running attendance tracking for your shift.',
+          notificationChannelName: 'Attendance tracking',
+          setOngoing: true,
           enableWakeLock: true,
         ),
       );
@@ -412,6 +410,17 @@ class AttendanceTrackingService {
       end.inHours,
       end.inMinutes % 60,
     );
+  }
+
+  DateTime? _nextShiftEnd(PromoterProfile profile, DateTime now) {
+    if (!profile.hasLocationAndShift) return null;
+    final endParts = (profile.shiftEndsAt ?? '17:00').split(':');
+    final endHour = int.tryParse(endParts.first) ?? 17;
+    final endMinute = endParts.length > 1 ? int.tryParse(endParts[1]) ?? 0 : 0;
+    final endToday = DateTime(now.year, now.month, now.day, endHour, endMinute);
+    return now.isBefore(endToday)
+        ? endToday
+        : endToday.add(const Duration(days: 1));
   }
 
   Future<void> _syncPending(String ownerId) async {

@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 class SalesSummary {
   const SalesSummary({required this.todayRevenue, required this.unitsSold});
 
@@ -19,6 +21,9 @@ class Product {
     required this.availableQuantity,
     this.imageUrl,
     this.localOnly = false,
+    this.role = 'PARENT',
+    this.totalQuantity = 1,
+    this.parentIds = const [],
   });
 
   final String id;
@@ -28,6 +33,10 @@ class Product {
   final int availableQuantity;
   final String? imageUrl;
   final bool localOnly;
+  final String role;
+  final int totalQuantity;
+  final List<String> parentIds;
+  bool get isChild => role == 'CHILD';
 
   factory Product.fromJson(Map<String, dynamic> json) => Product(
     id: json['id'].toString(),
@@ -37,5 +46,33 @@ class Product {
     availableQuantity: (json['availableQuantity'] as num?)?.toInt() ?? 0,
     imageUrl: json['imageUrl'] as String?,
     localOnly: json['localOnly'] as bool? ?? false,
+    role: json['role'] as String? ?? 'PARENT',
+    totalQuantity: (json['totalQuantity'] as num?)?.toInt() ?? 1,
+    parentIds: (json['parentIds'] as List? ?? const []).cast<String>(),
   );
+
+  factory Product.fromDatabase(Map<String, Object?> row) {
+    final metadata = jsonDecode(row['metadata_json'] as String? ?? '{}') as Map;
+    return Product.fromJson({
+      ...Map<String, dynamic>.from(metadata),
+      'id': row['product_id'],
+      'name': row['name'],
+      'sku': row['sku'],
+      'sellingPrice': row['price'],
+      'availableQuantity': row['available_quantity'],
+      'imageUrl': row['image_url'],
+    });
+  }
+
+  Map<String, Object> toCatalogJson() => {
+    'id': id,
+    'name': name,
+    'sku': sku,
+    'sellingPrice': price,
+    'availableQuantity': availableQuantity,
+    'imageUrl': imageUrl ?? '',
+    'role': role,
+    'totalQuantity': totalQuantity,
+    'parentIds': parentIds,
+  };
 }

@@ -46,18 +46,7 @@ class OfflineAccessService {
     final products = await api.getProducts();
     await queue.saveProducts(
       ownerId,
-      products
-          .map(
-            (product) => <String, Object>{
-              'id': product.id,
-              'name': product.name,
-              'sku': product.sku,
-              'sellingPrice': product.price,
-              'availableQuantity': product.availableQuantity,
-              'imageUrl': product.imageUrl ?? '',
-            },
-          )
-          .toList(),
+      products.map((product) => product.toCatalogJson()).toList(),
     );
   }
 }

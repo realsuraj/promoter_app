@@ -87,6 +87,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                           'quantity': item.quantity,
                           'unitPrice': item.unitPrice,
                           'totalAmount': item.totalAmount,
+                          'children': item.children,
                         },
                       )
                       .toList(growable: false),
@@ -115,6 +116,10 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
             quantity: quantity,
             unitPrice: price,
             totalAmount: quantity * price,
+            children:
+                (item['children'] as List? ?? const [])
+                    .map((child) => Map<String, Object>.from(child as Map))
+                    .toList(),
           );
         })
         .toList(growable: false);

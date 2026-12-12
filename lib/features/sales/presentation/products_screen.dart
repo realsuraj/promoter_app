@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../authentication/presentation/import_access_file_flow.dart';
@@ -95,7 +94,6 @@ class _ProductsScreenState extends State<ProductsScreen> {
           );
         if (!snapshot.hasData)
           return const Center(child: CircularProgressIndicator());
-        final money = NumberFormat.currency(locale: 'en_IN', symbol: '₹');
         return RefreshIndicator(
           onRefresh: () async {
             setState(() {
@@ -168,7 +166,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
               ...snapshot.data!.map(
                 (product) => Padding(
                   padding: const EdgeInsets.only(bottom: 11),
-                  child: _ProductCard(product: product, money: money),
+                  child: _ProductCard(product: product),
                 ),
               ),
             ],
@@ -180,85 +178,57 @@ class _ProductsScreenState extends State<ProductsScreen> {
 }
 
 class _ProductCard extends StatelessWidget {
-  const _ProductCard({required this.product, required this.money});
+  const _ProductCard({required this.product});
   final Map<String, Object?> product;
-  final NumberFormat money;
 
   @override
-  Widget build(BuildContext context) {
-    final quantity = (product['available_quantity'] as num?)?.toInt() ?? 0;
-    final inStock = quantity > 0;
-    return LoackerCard(
-      padding: const EdgeInsets.all(10),
-      child: LayoutBuilder(
-        builder: (context, bounds) {
-          final compact =
-              bounds.maxWidth < 310 ||
-              MediaQuery.textScalerOf(context).scale(1) > 1.2;
-          final details = Column(
+  Widget build(BuildContext context) => LoackerCard(
+    padding: const EdgeInsets.all(12),
+    child: Row(
+      children: [
+        LoackerProductImage(
+          imageUrl: product['image_url']?.toString(),
+          size: 48,
+          fit: BoxFit.contain,
+        ),
+        const SizedBox(width: 14),
+        Expanded(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(
-                product['name']?.toString() ?? 'Product',
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  height: 1.2,
-                  letterSpacing: -.4,
+              Tooltip(
+                message: product['name']?.toString() ?? 'Product',
+                child: Text(
+                  product['name']?.toString() ?? 'Product',
+                  maxLines: 1,
+                  softWrap: false,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    height: 1.3,
+                  ),
                 ),
               ),
-              const SizedBox(height: 7),
-              Text(
-                '${product['sku']} · $quantity available\nat ${product['location_name'] ?? 'assigned kiosk'}',
-                style: const TextStyle(fontSize: 13, height: 1.35),
-              ),
-            ],
-          );
-          final price = LoackerBadge(
-            label: money.format(product['price']),
-            fontSize: 15,
-          );
-          final stock = LoackerBadge(
-            label: inStock ? 'In Stock' : 'Out of Stock',
-            color: inStock ? const Color(0xFF086600) : const Color(0xFFBF0008),
-            background: inStock ? const Color(0xFFE1FFD7) : loackerBlush,
-            fontSize: 11,
-          );
-          return Row(
-            children: [
-              LoackerProductImage(
-                imageUrl: product['image_url']?.toString(),
-                size: compact ? 60 : 70,
-              ),
-              const SizedBox(width: 11),
-              Expanded(
-                child:
-                    compact
-                        ? Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            details,
-                            const SizedBox(height: 8),
-                            Wrap(
-                              spacing: 6,
-                              runSpacing: 6,
-                              children: [price, stock],
-                            ),
-                          ],
-                        )
-                        : details,
-              ),
-              if (!compact) ...[
-                const SizedBox(width: 8),
-                Column(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [price, const SizedBox(height: 30), stock],
+              if (((product['available_quantity'] as num?)?.toInt() ?? 0) <=
+                  0) ...[
+                const SizedBox(height: 3),
+                const Text(
+                  'Out of stock',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: loackerAccent,
+                  ),
                 ),
               ],
             ],
-          );
-        },
-      ),
-    );
-  }
+          ),
+        ),
+      ],
+    ),
+  );
 }
