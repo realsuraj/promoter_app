@@ -1,11 +1,16 @@
 // ignore_for_file: deprecated_member_use
 
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
+import '../../../core/utils/csv_codec.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../data/offline_sales_queue.dart';
 import '../domain/promoter_models.dart';
@@ -205,6 +210,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         _filterBar(),
         const SizedBox(height: 22),
         Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
           children: [
             const Expanded(
               child: Text(
@@ -212,38 +218,45 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                 style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
               ),
             ),
-            Flexible(
-              flex: 2,
-              child: OutlinedButton(
-                onPressed: _pickDate,
-                style: OutlinedButton.styleFrom(
-                  backgroundColor: Colors.white,
-                  foregroundColor: loackerPageInk,
-                  side: const BorderSide(color: Color(0xFFE0DADA)),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(15),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 10,
-                  ),
-                ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(Icons.calendar_today_outlined, size: 19),
-                    const SizedBox(width: 8),
-                    Flexible(
-                      child: Text(
-                        _dateLabel,
-                        style: const TextStyle(fontSize: 12),
-                      ),
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
+                OutlinedButton(
+                  onPressed: _pickDate,
+                  style: OutlinedButton.styleFrom(
+                    backgroundColor: Colors.white,
+                    foregroundColor: loackerPageInk,
+                    side: const BorderSide(color: Color(0xFFE0DADA)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(15),
                     ),
-                    const SizedBox(width: 8),
-                    const Icon(Icons.keyboard_arrow_down, size: 20),
-                  ],
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 10,
+                    ),
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(Icons.calendar_today_outlined, size: 19),
+                      const SizedBox(width: 8),
+                      Text(_dateLabel, style: const TextStyle(fontSize: 12)),
+                      const SizedBox(width: 8),
+                      const Icon(Icons.keyboard_arrow_down, size: 20),
+                    ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 4),
+                IconButton(
+                  tooltip: 'Export orders as CSV',
+                  onPressed:
+                      entries.isEmpty
+                          ? null
+                          : () => _exportOrders(sales, local),
+                  icon: const Icon(Icons.download_outlined),
+                ),
+              ],
             ),
           ],
         ),
@@ -282,6 +295,49 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         _selectedDate = selected;
         _filter = 'Today';
       });
+    }
+  }
+
+  Future<void> _exportOrders(
+    List<SaleHistory> sales,
+    List<QueuedSale> local,
+  ) async {
+    final orders = [...sales, ...local.map(_historyFromLocal)]
+      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    final rows = <List<Object?>>[
+      ['order_id', 'date', 'status', 'total_amount', 'items'],
+      ...orders.map(
+        (sale) => [
+          sale.transactionId,
+          sale.createdAt.toLocal().toIso8601String(),
+          sale.status,
+          sale.totalAmount.toStringAsFixed(2),
+          sale.items
+              .map((item) => '${item.productName} x ${item.quantity}')
+              .join('; '),
+        ],
+      ),
+    ];
+    final name = 'orders-${DateFormat('yyyyMMdd').format(DateTime.now())}.csv';
+    try {
+      final saved = await FilePicker.saveFile(
+        fileName: name,
+        bytes: Uint8List.fromList(utf8.encode('${CsvCodec.encode(rows)}\r\n')),
+        mimeType: 'text/csv',
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            saved == null ? 'Export cancelled.' : 'Orders exported.',
+          ),
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Could not export orders.')));
     }
   }
 

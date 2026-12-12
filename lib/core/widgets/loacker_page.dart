@@ -1,3 +1,4 @@
+import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -299,12 +300,13 @@ class LoackerProductImage extends StatelessWidget {
     }
     return ClipRRect(
       borderRadius: BorderRadius.circular(11),
-      child: Image.network(
-        uri.toString(),
+      child: CachedNetworkImage(
+        imageUrl: uri.toString(),
         width: size,
         height: size * 1.08,
         fit: fit,
-        errorBuilder: (_, _, _) => _placeholder(),
+        placeholder: (_, _) => _placeholder(),
+        errorWidget: (_, _, _) => _placeholder(),
       ),
     );
   }
