@@ -7,6 +7,7 @@ import '../../../core/security/token_store.dart';
 import '../../../core/widgets/kiosk_icon.dart';
 import '../../../core/widgets/loacker_brand.dart';
 import 'bloc/auth_cubit.dart';
+import 'offline_access_dialog.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});

@@ -6,7 +6,6 @@ import 'package:intl/intl.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
-import '../../attendance/data/attendance_tracking_service.dart';
 import '../../authentication/presentation/import_access_file_flow.dart';
 import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../../sales/data/offline_sales_queue.dart';
@@ -90,28 +89,6 @@ class _ProfileScreenState extends State<ProfileScreen>
           punchedAt.isBefore(DateTime.now().toUtc()) &&
           DateTime.now().toUtc().isBefore(punchedShiftEnd),
     };
-  }
-
-  Future<void> _punchIn() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      await context.read<AttendanceTrackingService>().punchIn();
-      if (mounted)
-        setState(() {
-          _data = _load();
-        });
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Bad state: ', '')),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
   }
 
   Future<void> _setOfflineMode(bool offline) async {
@@ -451,21 +428,6 @@ class _ProfileScreenState extends State<ProfileScreen>
                     Text(
                       'GPS-verified presence',
                       style: Theme.of(context).textTheme.titleLarge,
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Punch in to start recording one precise GPS sample every 15 minutes during your assigned shift. Verified time counts only samples inside the kiosk boundary.',
-                    ),
-                    const SizedBox(height: 12),
-                    FilledButton.icon(
-                      onPressed:
-                          _busy || data['punchedIn']! as bool ? null : _punchIn,
-                      icon: Icon(
-                        data['punchedIn']! as bool ? Icons.check : Icons.login,
-                      ),
-                      label: Text(
-                        data['punchedIn']! as bool ? 'Punched in' : 'Punch in',
-                      ),
                     ),
                     if (data['punchedIn']! as bool)
                       const Padding(
