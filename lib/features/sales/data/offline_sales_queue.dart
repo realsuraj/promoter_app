@@ -1,9 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
 
 import '../domain/models.dart';
+import '../domain/promoter_models.dart';
+import '../../attendance/domain/local_attendance_day.dart';
 import '../domain/pack_sale.dart';
 
 class QueuedSale {
@@ -28,6 +31,26 @@ class QueuedSale {
   final bool syncEligible;
   final String? lastError;
   final String? accessId;
+
+  SaleHistory toHistory() {
+    final historyItems = items.map((item) {
+      final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
+      final price = (item['unitPrice'] as num?)?.toDouble() ?? 0;
+      return SaleHistoryItem.fromJson({
+        ...item,
+        'productName': item['productName']?.toString(),
+        'sku': item['sku']?.toString(),
+        'totalAmount': quantity * price,
+      });
+    }).toList(growable: false);
+    return SaleHistory(
+      transactionId: serverTransactionId ?? idempotencyKey,
+      createdAt: createdAt.toLocal(),
+      totalAmount: historyItems.fold(0.0, (sum, item) => sum + item.totalAmount),
+      status: status,
+      items: historyItems,
+    );
+  }
 
   factory QueuedSale.fromRow(Map<String, Object?> row) {
     final decoded = jsonDecode(row['items_json']! as String) as List<dynamic>;
@@ -109,13 +132,16 @@ class OfflineSalesQueue {
   OfflineSalesQueue._(this._database);
 
   final Database _database;
+  final _ordersChanged = StreamController<void>.broadcast();
+  Stream<void> get ordersChanged => _ordersChanged.stream;
   String get databasePath => _database.path;
 
   static Future<OfflineSalesQueue> open({String? databaseFile}) async {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 12,
+      version: 13,
+      onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onCreate: (db, version) async {
         await db.execute('''
           CREATE TABLE queued_sales (
@@ -204,6 +230,7 @@ class OfflineSalesQueue {
       );
     }
     await _createLocationEventTables(db);
+    await _upgradeAttendanceEvents(db);
     await _createOfflineAccessTable(db);
     await _createLocalProductsTable(db);
     await _createSnapshotsTable(db);
@@ -290,6 +317,7 @@ class OfflineSalesQueue {
           throw StateError('Assigned stock changed. Refresh and try again.');
       }
     });
+    _ordersChanged.add(null);
   }
 
   Future<void> importAccessPackage(Map<String, dynamic> package) async {
@@ -374,6 +402,7 @@ class OfflineSalesQueue {
         'saved_at': savedAt,
       }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
+    _ordersChanged.add(null);
   }
 
   Future<List<Map<String, Object?>>> presence(String ownerId) =>
@@ -436,13 +465,18 @@ class OfflineSalesQueue {
       if (open.isNotEmpty)
         throw StateError('Check out of your current presence record first.');
       final grant = jsonDecode(grants.single['value_json']! as String) as Map;
+      final checkedIn = DateTime.now().toUtc().toIso8601String();
+      final day = await _linkDay(transaction, ownerId, {
+        'capturedAt': checkedIn,
+      });
       await transaction.insert('local_presence', {
         'presence_id': presenceId,
         'owner_id': ownerId,
+        'attendance_day_id': day?['id'],
         'access_id': grant['accessId'],
         'location_id': profile['locationId'],
         'location_name': profile['locationName'],
-        'checked_in_at': DateTime.now().toUtc().toIso8601String(),
+        'checked_in_at': checkedIn,
       });
     });
   }
@@ -479,14 +513,18 @@ class OfflineSalesQueue {
     required Map<String, Object?> event,
   }) async {
     final eventId = event['eventId']! as String;
-    await _database.insert('queued_location_events', {
-      'event_id': eventId,
-      'owner_id': ownerId,
-      'event_json': jsonEncode(event),
-      'captured_at': event['capturedAt'],
-      'status': 'PENDING',
-      'created_at': DateTime.now().toUtc().toIso8601String(),
-    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    await _database.transaction((transaction) async {
+      final day = await _linkDay(transaction, ownerId, event);
+      await transaction.insert('queued_location_events', {
+        'event_id': eventId,
+        'owner_id': ownerId,
+        'attendance_day_id': day?['id'],
+        'event_json': jsonEncode(event),
+        'captured_at': event['capturedAt'],
+        'status': 'PENDING',
+        'created_at': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    });
   }
 
   Future<List<QueuedLocationEvent>> pendingLocationEvents(
@@ -575,7 +613,7 @@ class OfflineSalesQueue {
     return rows.map(QueuedSale.fromRow).toList(growable: false);
   }
 
-  Future<List<QueuedSale>> recent(String ownerId, {int limit = 30}) async {
+  Future<List<QueuedSale>> recent(String ownerId, {int? limit = 30}) async {
     final rows = await _database.query(
       'queued_sales',
       where: 'owner_id = ?',
@@ -623,18 +661,6 @@ class OfflineSalesQueue {
     return SalesSummary(todayRevenue: revenue, unitsSold: units);
   }
 
-  Future<void> saveServerTransactionId(
-    String idempotencyKey,
-    String transactionId,
-  ) async {
-    await _database.update(
-      'queued_sales',
-      {'server_transaction_id': transactionId},
-      where: 'idempotency_key = ?',
-      whereArgs: [idempotencyKey],
-    );
-  }
-
   Future<void> saveServerSales(
     String ownerId,
     List<Map<String, Object?>> sales,
@@ -643,6 +669,16 @@ class OfflineSalesQueue {
       for (final sale in sales) {
         final transactionId = sale['transactionId'] as String?;
         if (transactionId == null || transactionId.isEmpty) continue;
+        final status = switch (sale['status']?.toString().toUpperCase()) {
+          'REJECTED' => 'REJECTED',
+          'REQUIRES_REVIEW' => 'REQUIRES_REVIEW',
+          _ => 'SYNCED',
+        };
+        final serverDate = DateTime.parse(sale['createdAt']! as String).toUtc();
+        final serverFields = {
+          'created_at': serverDate.toIso8601String(),
+          'status': status,
+        };
         final items = (sale['items'] as List<dynamic>? ?? const [])
             .map((value) => Map<String, Object>.from(value as Map))
             .toList(growable: false);
@@ -659,12 +695,7 @@ class OfflineSalesQueue {
           // timezone no longer land on the wrong local day.
           await transaction.update(
             'queued_sales',
-            {
-              'created_at':
-                  DateTime.parse(
-                    sale['createdAt']! as String,
-                  ).toUtc().toIso8601String(),
-            },
+            serverFields,
             where: 'owner_id = ? AND server_transaction_id = ?',
             whereArgs: [ownerId, transactionId],
           );
@@ -678,7 +709,6 @@ class OfflineSalesQueue {
         );
         Map<String, Object?>? match;
         var nearestMatch = const Duration(days: 36500);
-        final serverDate = DateTime.parse(sale['createdAt']! as String).toUtc();
         for (final candidate in unmatchedLocalSales) {
           final candidateItems = (jsonDecode(candidate['items_json']! as String)
                   as List<dynamic>)
@@ -696,7 +726,7 @@ class OfflineSalesQueue {
         if (match != null) {
           await transaction.update(
             'queued_sales',
-            {'server_transaction_id': transactionId},
+            {...serverFields, 'server_transaction_id': transactionId},
             where: 'idempotency_key = ?',
             whereArgs: [match['idempotency_key']],
           );
@@ -706,21 +736,14 @@ class OfflineSalesQueue {
           'idempotency_key': 'server:$transactionId',
           'owner_id': ownerId,
           'items_json': jsonEncode(items),
-          'status': switch (sale['status']?.toString().toUpperCase()) {
-            'REJECTED' => 'REJECTED',
-            'REQUIRES_REVIEW' => 'REQUIRES_REVIEW',
-            _ => 'SYNCED',
-          },
-          'created_at':
-              DateTime.parse(
-                sale['createdAt']! as String,
-              ).toUtc().toIso8601String(),
+          ...serverFields,
           'attempt_count': 0,
           'sync_eligible': 0,
           'server_transaction_id': transactionId,
         }, conflictAlgorithm: ConflictAlgorithm.ignore);
       }
     });
+    _ordersChanged.add(null);
   }
 
   bool _sameSaleItems(
@@ -811,6 +834,7 @@ class OfflineSalesQueue {
       }
       await batch.commit(noResult: true);
     });
+    _ordersChanged.add(null);
   }
 
   Future<List<Map<String, Object?>>> products(String ownerId) =>
@@ -896,6 +920,27 @@ class OfflineSalesQueue {
       whereArgs: [ownerId],
       orderBy: 'captured_at',
     );
+    final locationDayIds = <String, String>{};
+    for (final row in locationRows) {
+      final eventId = row['event_id']! as String;
+      if (row['attendance_day_id'] case final String dayId) {
+        locationDayIds[eventId] = dayId;
+        continue;
+      }
+      final event = Map<String, Object?>.from(
+        jsonDecode(row['event_json']! as String) as Map,
+      );
+      final day = await _linkDay(database, ownerId, event);
+      if (day != null) {
+        locationDayIds[eventId] = day['id']! as String;
+        await database.update(
+          'queued_location_events',
+          {'attendance_day_id': day['id']},
+          where: 'event_id=? AND owner_id=?',
+          whereArgs: [row['event_id'], ownerId],
+        );
+      }
+    }
     final snapshots = await database.query(
       'local_snapshots',
       where: 'owner_id = ?',
@@ -916,14 +961,40 @@ class OfflineSalesQueue {
             : profileRows.isEmpty
             ? null
             : jsonDecode(profileRows.first['profile_json']! as String);
+    final presenceRows = await database.query(
+      'local_presence',
+      where: 'owner_id = ?',
+      whereArgs: [ownerId],
+      orderBy: 'checked_in_at',
+    );
+    final presence = <Map<String, Object?>>[];
+    for (final row in presenceRows) {
+      final saved = Map<String, Object?>.from(row);
+      if (row['attendance_day_id'] == null) {
+        final day = await _linkDay(database, ownerId, {
+          'capturedAt': row['checked_in_at'],
+        });
+        if (day != null) {
+          saved['attendance_day_id'] = day['id'];
+          await database.update(
+            'local_presence',
+            {'attendance_day_id': day['id']},
+            where: 'presence_id=? AND owner_id=?',
+            whereArgs: [row['presence_id'], ownerId],
+          );
+        }
+      }
+      presence.add(saved);
+    }
     return <String, Object?>{
-      'ownerId': profile is Map ? profile['id'] ?? ownerId : ownerId,
-      'presence': await database.query(
-        'local_presence',
-        where: 'owner_id = ?',
+      'attendanceDays': await database.query(
+        'attendance_days',
+        where: 'owner_id=?',
         whereArgs: [ownerId],
-        orderBy: 'checked_in_at',
+        orderBy: 'work_date',
       ),
+      'ownerId': profile is Map ? profile['id'] ?? ownerId : ownerId,
+      'presence': presence,
       'exportedAtUtc': DateTime.now().toUtc().toIso8601String(),
       'profile': profile,
       'products': await database.query(
@@ -965,6 +1036,7 @@ class OfflineSalesQueue {
               'eventId': row['event_id'],
               'status': row['status'],
               'capturedAt': row['captured_at'],
+              'attendanceDayId': locationDayIds[row['event_id']],
               'event': jsonDecode(row['event_json']! as String),
             },
           )
@@ -1073,13 +1145,39 @@ class OfflineSalesQueue {
         passwordVerifier: row['password_verifier']! as String,
       );
 
-  Future<void> markSynced(String idempotencyKey) async {
-    await _database.update(
-      'queued_sales',
-      {'status': 'SYNCED', 'last_error': null},
-      where: 'idempotency_key = ?',
-      whereArgs: [idempotencyKey],
-    );
+  Future<void> markSynced(
+    String idempotencyKey, {
+    String? serverTransactionId,
+  }) async {
+    await _database.transaction((transaction) async {
+      if (serverTransactionId != null) {
+        // History can cache a server copy before the upload response arrives.
+        await transaction.delete(
+          'queued_sales',
+          where: '''
+            idempotency_key = ? AND server_transaction_id = ?
+            AND owner_id = (SELECT owner_id FROM queued_sales WHERE idempotency_key = ?)
+          ''',
+          whereArgs: [
+            'server:$serverTransactionId',
+            serverTransactionId,
+            idempotencyKey,
+          ],
+        );
+      }
+      await transaction.update(
+        'queued_sales',
+        {
+          'status': 'SYNCED',
+          'last_error': null,
+          if (serverTransactionId != null)
+            'server_transaction_id': serverTransactionId,
+        },
+        where: 'idempotency_key = ?',
+        whereArgs: [idempotencyKey],
+      );
+    });
+    _ordersChanged.add(null);
   }
 
   Future<void> recordFailure(String idempotencyKey, String message) async {
@@ -1102,7 +1200,7 @@ class OfflineSalesQueue {
       _markTerminal(idempotencyKey, 'REQUIRES_REVIEW', message);
 
   Future<void> _markTerminal(String key, String status, String message) async {
-    await _database.rawUpdate(
+    final changed = await _database.rawUpdate(
       '''
       UPDATE queued_sales SET status = ?, attempt_count = attempt_count + 1, last_error = ?
       WHERE idempotency_key = ? AND status = 'PENDING'
@@ -1113,16 +1211,36 @@ class OfflineSalesQueue {
         key,
       ],
     );
+    if (changed > 0) _ordersChanged.add(null);
   }
 
-  Future<void> close() => _database.close();
+  Future<void> close() {
+    unawaited(_ordersChanged.close());
+    return _database.close();
+  }
 
   static Future<void> _createPresenceTable(DatabaseExecutor db) async {
     await db.execute('''CREATE TABLE IF NOT EXISTS local_presence (
       presence_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, access_id TEXT NOT NULL,
       location_id TEXT NOT NULL, location_name TEXT NOT NULL,
-      checked_in_at TEXT NOT NULL, checked_out_at TEXT
+      checked_in_at TEXT NOT NULL, checked_out_at TEXT, attendance_day_id TEXT,
+      FOREIGN KEY(owner_id,attendance_day_id) REFERENCES attendance_days(owner_id,id)
     )''');
+    final presenceColumns =
+        (await db.rawQuery(
+          'PRAGMA table_info(local_presence)',
+        )).map((r) => r['name']).toSet();
+    if (!presenceColumns.contains('attendance_day_id')) {
+      await db.execute(
+        'ALTER TABLE local_presence RENAME TO local_presence_v12',
+      );
+      await _createPresenceTable(db);
+      await db.execute('''INSERT INTO local_presence
+        (presence_id,owner_id,access_id,location_id,location_name,checked_in_at,checked_out_at)
+        SELECT presence_id,owner_id,access_id,location_id,location_name,checked_in_at,checked_out_at
+        FROM local_presence_v12''');
+      await db.execute('DROP TABLE local_presence_v12');
+    }
     await db.execute(
       '''CREATE UNIQUE INDEX IF NOT EXISTS local_presence_open_idx
       ON local_presence(owner_id) WHERE checked_out_at IS NULL''',
@@ -1130,6 +1248,12 @@ class OfflineSalesQueue {
   }
 
   static Future<void> _createLocationEventTables(DatabaseExecutor db) async {
+    await db.execute('''CREATE TABLE IF NOT EXISTS attendance_days (
+      owner_id TEXT NOT NULL,id TEXT NOT NULL,promoter_id TEXT NOT NULL,work_date TEXT NOT NULL,
+      location_id TEXT,location_name TEXT,timezone TEXT NOT NULL,shift_start TEXT NOT NULL,shift_end TEXT NOT NULL,
+      target_minutes INTEGER NOT NULL CHECK(target_minutes BETWEEN 1 AND 1440),
+      PRIMARY KEY(owner_id,id),UNIQUE(owner_id,promoter_id,work_date)
+    )''');
     await db.execute('''
       CREATE TABLE IF NOT EXISTS queued_location_events (
         event_id TEXT PRIMARY KEY,
@@ -1140,7 +1264,9 @@ class OfflineSalesQueue {
         server_status TEXT,
         created_at TEXT NOT NULL,
         attempt_count INTEGER NOT NULL DEFAULT 0,
-        last_error TEXT
+        last_error TEXT,
+        attendance_day_id TEXT,
+        FOREIGN KEY(owner_id,attendance_day_id) REFERENCES attendance_days(owner_id,id)
       )
     ''');
     await db.execute(
@@ -1152,6 +1278,57 @@ class OfflineSalesQueue {
         last_sequence INTEGER NOT NULL CHECK (last_sequence >= 0)
       )
     ''');
+  }
+
+  static Future<void> _upgradeAttendanceEvents(DatabaseExecutor db) async {
+    final columns =
+        (await db.rawQuery(
+          'PRAGMA table_info(queued_location_events)',
+        )).map((r) => r['name']).toSet();
+    if (columns.contains('attendance_day_id')) return;
+    await db.execute(
+      'ALTER TABLE queued_location_events RENAME TO queued_location_events_v12',
+    );
+    await _createLocationEventTables(db);
+    await db.execute(
+      '''INSERT INTO queued_location_events(event_id,owner_id,event_json,captured_at,status,server_status,created_at,attempt_count,last_error)
+      SELECT event_id,owner_id,event_json,captured_at,status,server_status,created_at,attempt_count,last_error FROM queued_location_events_v12''',
+    );
+    await db.execute('DROP TABLE queued_location_events_v12');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS queued_location_events_owner_status_idx ON queued_location_events(owner_id,status,captured_at)',
+    );
+  }
+
+  Future<Map<String, Object?>?> _linkDay(
+    DatabaseExecutor db,
+    String ownerId,
+    Map<String, Object?> event,
+  ) async {
+    Map<String, Object?>? day;
+    if (event['attendanceDay'] is Map)
+      day = Map<String, Object?>.from(event['attendanceDay'] as Map);
+    if (day == null) {
+      final rows = await db.query(
+        'local_snapshots',
+        where: 'owner_id=? AND data_key=?',
+        whereArgs: [ownerId, 'promoter_profile'],
+      );
+      if (rows.isEmpty) return null;
+      final profile = PromoterProfile.fromJson(
+        Map<String, dynamic>.from(
+          jsonDecode(rows.first['value_json']! as String) as Map,
+        ),
+      );
+      final at = DateTime.tryParse(event['capturedAt']?.toString() ?? '');
+      if (at == null) return null;
+      day = LocalAttendanceDay.fromProfile(profile, at);
+    }
+    await db.insert('attendance_days', {
+      'owner_id': ownerId,
+      ...day,
+    }, conflictAlgorithm: ConflictAlgorithm.ignore);
+    return day;
   }
 
   static Future<void> _createOfflineAccessTable(DatabaseExecutor db) async {

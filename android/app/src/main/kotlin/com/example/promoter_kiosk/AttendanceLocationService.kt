@@ -257,9 +257,19 @@ class AttendanceLocationService : Service(), LocationListener {
         val capturedAt = Instant.ofEpochMilli(location.time).toString()
         val deviceId = settings.getString("deviceId")
         SQLiteDatabase.openDatabase(settings.getString("databasePath"), null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.setForeignKeyConstraintsEnabled(true)
             db.rawQuery("PRAGMA busy_timeout = 5000", null).use { it.moveToFirst() }
             db.beginTransaction()
             try {
+                val attendanceDay = settings.optJSONObject("attendanceDay")
+                if (attendanceDay != null) {
+                    db.insertWithOnConflict("attendance_days", null, ContentValues().apply {
+                        put("owner_id", settings.getString("ownerId"))
+                        for (name in listOf("id","promoter_id","work_date","location_id","location_name","timezone","shift_start","shift_end"))
+                            if (!attendanceDay.isNull(name)) put(name, attendanceDay.getString(name))
+                        put("target_minutes", attendanceDay.getInt("target_minutes"))
+                    }, SQLiteDatabase.CONFLICT_IGNORE)
+                }
                 val sequence = db.rawQuery("SELECT last_sequence FROM location_sequence WHERE device_id = ?", arrayOf(deviceId)).use {
                     if (it.moveToFirst()) it.getLong(0) + 1 else 1L
                 }
@@ -270,6 +280,10 @@ class AttendanceLocationService : Service(), LocationListener {
                 val id = UUID.randomUUID().toString()
                 val event = JSONObject().apply {
                     put("eventId", id)
+                    if (attendanceDay != null) {
+                        put("attendanceDayId", attendanceDay.getString("id"))
+                        put("attendanceDay", attendanceDay)
+                    }
                     put("latitude", location.latitude)
                     put("longitude", location.longitude)
                     put("accuracyMeters", location.accuracy.toDouble())
@@ -287,6 +301,7 @@ class AttendanceLocationService : Service(), LocationListener {
                 db.insertOrThrow("queued_location_events", null, ContentValues().apply {
                     put("event_id", id)
                     put("owner_id", settings.getString("ownerId"))
+                    if (attendanceDay != null) put("attendance_day_id", attendanceDay.getString("id"))
                     put("event_json", event.toString())
                     put("captured_at", capturedAt)
                     put("status", "PENDING")

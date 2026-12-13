@@ -18,6 +18,7 @@ import 'package:promoter_kiosk/features/authentication/presentation/login_screen
 import 'package:promoter_kiosk/features/authentication/presentation/offline_access_dialog.dart';
 import 'package:promoter_kiosk/features/navigation/promoter_navigation.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
+import 'package:promoter_kiosk/features/sales/data/sales_orders.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
 import 'package:promoter_kiosk/features/sales/presentation/sales_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -283,6 +284,7 @@ void main() {
           });
         });
         final tokens = const TokenStore(FlutterSecureStorage());
+        final api = ApiClient(tokens);
         if (scenario.active) {
           await tokens.savePunchIn(
             DateTime.now().toUtc().subtract(const Duration(minutes: 2)),
@@ -296,7 +298,14 @@ void main() {
             MultiRepositoryProvider(
               providers: [
                 RepositoryProvider<TokenStore>.value(value: tokens),
-                RepositoryProvider<ApiClient>.value(value: ApiClient(tokens)),
+                RepositoryProvider<ApiClient>.value(value: api),
+                RepositoryProvider<SalesOrders>.value(
+                  value: SalesOrders(
+                    queue: Future.value(queue),
+                    api: api,
+                    tokens: tokens,
+                  ),
+                ),
                 RepositoryProvider<ProductsRevisionCubit>.value(
                   value: revision,
                 ),

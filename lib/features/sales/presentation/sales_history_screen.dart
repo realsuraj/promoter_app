@@ -1,5 +1,6 @@
 // ignore_for_file: deprecated_member_use
 
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -8,12 +9,12 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:intl/intl.dart';
 
-import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/utils/csv_codec.dart';
 import '../../../core/widgets/loacker_page.dart';
-import '../data/offline_sales_queue.dart';
+import '../data/sales_orders.dart';
 import '../domain/promoter_models.dart';
+import 'order_card.dart';
 
 class SalesHistoryScreen extends StatefulWidget {
   const SalesHistoryScreen({super.key});
@@ -21,265 +22,167 @@ class SalesHistoryScreen extends StatefulWidget {
   State<SalesHistoryScreen> createState() => _SalesHistoryScreenState();
 }
 
+enum _OrderFilter {
+  date('Today'),
+  pending('Pending Sync'),
+  all('All');
+
+  const _OrderFilter(this.label);
+
+  final String label;
+}
+
 class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
-  late Future<List<SaleHistory>> _sales;
-  late final Future<OfflineSalesQueue> _queue;
+  late final SalesOrders _orders;
   late final Future<String?> _ownerId;
-  List<QueuedSale> _local = const [];
-  String _filter = 'Today';
-  DateTime _selectedDate = DateUtils.dateOnly(DateTime.now());
-  Map<String, String?> _productImages = {};
+  late final Stream<SalesOrdersSnapshot> _sales;
+  _OrderFilter _filter = _OrderFilter.date;
+  DateTime? _pickedDate;
+
+  DateTime get _selectedDate => _pickedDate ?? DateTime.now();
 
   @override
   void initState() {
     super.initState();
-    _queue = OfflineSalesQueue.open();
+    _orders = context.read<SalesOrders>();
     _ownerId = context.read<TokenStore>().userId();
-    _sales = _loadSales();
-    _loadLocal();
+    _sales = _orders.watch(_ownerId);
+    unawaited(_refresh());
   }
 
-  Future<void> _loadLocal() async {
-    try {
-      final owner = await _ownerId;
-      if (owner == null) return;
-      final items = await (await _queue).recent(owner);
-      if (mounted)
-        setState(
-          () =>
-              _local = items
-                  .where((sale) => sale.status != 'SYNCED')
-                  .toList(growable: false),
-        );
-    } catch (_) {}
-  }
-
-  Future<void> _refresh() async {
-    setState(() {
-      _sales = _loadSales();
-    });
-    await _loadLocal();
-    await _sales;
-  }
-
-  Future<List<SaleHistory>> _loadSales() async {
-    final tokens = context.read<TokenStore>();
-    final api = context.read<ApiClient>();
-    final owner = await _ownerId;
-    if (owner == null) return const [];
-    final storage = await _queue;
-    _productImages = {
-      for (final product in await storage.products(owner))
-        product['product_id'].toString(): product['image_url']?.toString(),
-    };
-    if (!await tokens.isOfflineSession() && !await tokens.isBackendDisabled()) {
-      try {
-        final remote = await api.getSalesHistory();
-        await storage.saveServerSales(
-          owner,
-          remote
-              .map(
-                (sale) => <String, Object?>{
-                  'transactionId': sale.transactionId,
-                  'createdAt': sale.createdAt.toUtc().toIso8601String(),
-                  'status': sale.status,
-                  'items': sale.items
-                      .map(
-                        (item) => <String, Object>{
-                          'productId': item.productId ?? '',
-                          'productName': item.productName,
-                          'sku': item.sku,
-                          'quantity': item.quantity,
-                          'unitPrice': item.unitPrice,
-                          'totalAmount': item.totalAmount,
-                          'children': item.children,
-                        },
-                      )
-                      .toList(growable: false),
-                },
-              )
-              .toList(growable: false),
-        );
-      } catch (_) {}
-    }
-    final rows = await storage.recent(owner, limit: 10000);
-    return rows
-        .where((sale) => sale.status == 'SYNCED')
-        .map(_historyFromLocal)
-        .toList(growable: false);
-  }
-
-  SaleHistory _historyFromLocal(QueuedSale sale) {
-    final items = sale.items
-        .map((item) {
-          final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
-          final price = (item['unitPrice'] as num?)?.toDouble() ?? 0;
-          return SaleHistoryItem(
-            productId: item['productId']?.toString(),
-            productName: item['productName']?.toString() ?? 'Product',
-            sku: item['sku']?.toString() ?? '',
-            quantity: quantity,
-            unitPrice: price,
-            totalAmount: quantity * price,
-            children:
-                (item['children'] as List? ?? const [])
-                    .map((child) => Map<String, Object>.from(child as Map))
-                    .toList(),
-          );
-        })
-        .toList(growable: false);
-    return SaleHistory(
-      transactionId: sale.serverTransactionId ?? sale.idempotencyKey,
-      createdAt: sale.createdAt.toLocal(),
-      totalAmount: items.fold<double>(0, (sum, item) => sum + item.totalAmount),
-      status: sale.status,
-      items: items,
-    );
-  }
+  Future<void> _refresh() => _orders.refresh(_ownerId);
 
   @override
   Widget build(BuildContext context) => LoackerPage(
     title: 'Order History',
     child: RefreshIndicator(
       onRefresh: _refresh,
-      child: FutureBuilder<List<SaleHistory>>(
-        future: _sales,
+      child: StreamBuilder<SalesOrdersSnapshot>(
+        stream: _sales,
         builder: (context, snapshot) {
-          if (snapshot.hasError && !snapshot.hasData) {
-            return _historyList(sales: const [], local: _filteredLocal());
-          }
-          if (!snapshot.hasData)
-            return const Center(child: CircularProgressIndicator());
-          final todaySales =
-              snapshot.data!
-                  .where(
-                    (sale) => DateUtils.isSameDay(
-                      sale.createdAt.toLocal(),
-                      _selectedDate,
-                    ),
-                  )
-                  .toList();
-          final todayLocal =
-              _local.where((sale) {
-                final date = sale.createdAt.toLocal();
-                return DateUtils.isSameDay(date, _selectedDate);
-              }).toList();
-          final sales =
-              _filter == 'Today'
-                  ? todaySales
-                  : _filter == 'Pending Sync'
-                  ? <SaleHistory>[]
-                  : snapshot.data!;
-          final local =
-              _filter == 'Today'
-                  ? todayLocal
-                  : _filter == 'Pending Sync'
-                  ? _local.where((sale) => sale.status == 'PENDING').toList()
-                  : _local;
-          return _historyList(sales: sales, local: local);
+          final date = _selectedDate;
+          final sales = snapshot.data?.orders ?? const <SaleHistory>[];
+          final filtered = switch (_filter) {
+            _OrderFilter.date => sales
+                .where((sale) => DateUtils.isSameDay(sale.createdAt, date))
+                .toList(growable: false),
+            _OrderFilter.pending => sales
+                .where((sale) => sale.status == 'PENDING')
+                .toList(growable: false),
+            _OrderFilter.all => sales,
+          };
+          return _historyList(
+            orders: filtered,
+            productImages: snapshot.data?.productImages ?? const {},
+            loading: !snapshot.hasData && !snapshot.hasError,
+            hasError: snapshot.hasError,
+          );
         },
       ),
     ),
   );
 
-  List<QueuedSale> _filteredLocal() {
-    return _local.where((sale) {
-      if (_filter == 'Pending Sync') return sale.status == 'PENDING';
-      if (_filter == 'Today') {
-        final date = sale.createdAt.toLocal();
-        return DateUtils.isSameDay(date, _selectedDate);
-      }
-      return true;
-    }).toList();
-  }
-
   Widget _historyList({
-    required List<SaleHistory> sales,
-    required List<QueuedSale> local,
+    required List<SaleHistory> orders,
+    required Map<String, String?> productImages,
+    required bool loading,
+    required bool hasError,
   }) {
-    final entries = <({DateTime date, Widget tile})>[
-      ...sales.map((sale) => (date: sale.createdAt, tile: _saleTile(sale))),
-      ...local.map(
-        (sale) => (date: sale.createdAt.toLocal(), tile: _localTile(sale)),
-      ),
-    ]..sort((a, b) => b.date.compareTo(a.date));
-    return ListView(
+    return ListView.builder(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: loackerPagePadding,
-      children: [
-        _filterBar(),
-        const SizedBox(height: 22),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.center,
+      itemCount: orders.length + 1,
+      itemBuilder: (context, index) {
+        if (index > 0) {
+          final sale = orders[index - 1];
+          return OrderCard(
+            key: ValueKey(sale.transactionId),
+            sale: sale,
+            productImages: productImages,
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            const Expanded(
-              child: Text(
-                'Orders',
-                style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
-              ),
-            ),
+            _filterBar(),
+            const SizedBox(height: 22),
             Row(
-              mainAxisSize: MainAxisSize.min,
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                OutlinedButton(
-                  onPressed: _pickDate,
-                  style: OutlinedButton.styleFrom(
-                    backgroundColor: Colors.white,
-                    foregroundColor: loackerPageInk,
-                    side: const BorderSide(color: Color(0xFFE0DADA)),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(15),
-                    ),
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 10,
-                    ),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.calendar_today_outlined, size: 19),
-                      const SizedBox(width: 8),
-                      Text(_dateLabel, style: const TextStyle(fontSize: 12)),
-                      const SizedBox(width: 8),
-                      const Icon(Icons.keyboard_arrow_down, size: 20),
-                    ],
+                const Expanded(
+                  child: Text(
+                    'Orders',
+                    style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
                   ),
                 ),
-                const SizedBox(width: 4),
-                IconButton(
-                  tooltip: 'Export orders as CSV',
-                  onPressed:
-                      entries.isEmpty
-                          ? null
-                          : () => _exportOrders(sales, local),
-                  icon: const Icon(Icons.download_outlined),
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    OutlinedButton(
+                      onPressed: _pickDate,
+                      style: OutlinedButton.styleFrom(
+                        backgroundColor: Colors.white,
+                        foregroundColor: loackerPageInk,
+                        side: const BorderSide(color: Color(0xFFE0DADA)),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(15),
+                        ),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 10,
+                        ),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.calendar_today_outlined, size: 19),
+                          const SizedBox(width: 8),
+                          Text(
+                            _dateLabel,
+                            style: const TextStyle(fontSize: 12),
+                          ),
+                          const SizedBox(width: 8),
+                          const Icon(Icons.keyboard_arrow_down, size: 20),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 4),
+                    IconButton(
+                      tooltip: 'Export orders as CSV',
+                      onPressed:
+                          orders.isEmpty ? null : () => _exportOrders(orders),
+                      icon: const Icon(Icons.download_outlined),
+                    ),
+                  ],
                 ),
               ],
             ),
+            const SizedBox(height: 14),
+            if (loading)
+              const Center(child: CircularProgressIndicator())
+            else if (hasError)
+              const LoackerCard(child: Text('Could not load saved orders.'))
+            else if (orders.isEmpty)
+              LoackerCard(
+                child: Text(
+                  _filter == _OrderFilter.pending
+                      ? 'No orders waiting to sync.'
+                      : 'No orders found for this view.',
+                ),
+              ),
           ],
-        ),
-        const SizedBox(height: 14),
-        if (entries.isEmpty)
-          LoackerCard(
-            child: Text(
-              _filter == 'Pending Sync'
-                  ? 'No orders waiting to sync.'
-                  : 'No orders found for this view.',
-            ),
-          ),
-        ...entries.map((entry) => entry.tile),
-      ],
+        );
+      },
     );
   }
 
   String get _dateLabel {
-    if (_filter != 'Today') return 'All dates';
-    final date = DateFormat('dd MMM').format(_selectedDate);
-    return DateUtils.isSameDay(_selectedDate, DateTime.now())
-        ? 'Today, $date'
-        : DateFormat('dd MMM yyyy').format(_selectedDate);
+    if (_filter != _OrderFilter.date) return 'All dates';
+    final date = _selectedDate;
+    return DateUtils.isSameDay(date, DateTime.now())
+        ? 'Today, ${DateFormat('dd MMM').format(date)}'
+        : DateFormat('dd MMM yyyy').format(date);
   }
 
   Future<void> _pickDate() async {
@@ -292,18 +195,13 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     );
     if (selected != null && mounted) {
       setState(() {
-        _selectedDate = selected;
-        _filter = 'Today';
+        _pickedDate = DateUtils.isSameDay(selected, now) ? null : selected;
+        _filter = _OrderFilter.date;
       });
     }
   }
 
-  Future<void> _exportOrders(
-    List<SaleHistory> sales,
-    List<QueuedSale> local,
-  ) async {
-    final orders = [...sales, ...local.map(_historyFromLocal)]
-      ..sort((a, b) => b.createdAt.compareTo(a.createdAt));
+  Future<void> _exportOrders(List<SaleHistory> orders) async {
     final rows = <List<Object?>>[
       ['order_id', 'date', 'status', 'total_amount', 'items'],
       ...orders.map(
@@ -349,7 +247,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
     ),
     child: Row(
       children:
-          ['Today', 'Pending Sync', 'All'].map((filter) {
+          _OrderFilter.values.map((filter) {
             final selected = _filter == filter;
             return Expanded(
               child: Semantics(
@@ -357,12 +255,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                 button: true,
                 child: InkWell(
                   borderRadius: BorderRadius.circular(24),
-                  onTap:
-                      () => setState(() {
-                        _filter = filter;
-                        if (filter == 'Today')
-                          _selectedDate = DateUtils.dateOnly(DateTime.now());
-                      }),
+                  onTap: () => setState(() => _filter = filter),
                   child: AnimatedContainer(
                     duration: const Duration(milliseconds: 160),
                     padding: const EdgeInsets.symmetric(vertical: 10),
@@ -382,13 +275,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
                     ),
                     child: Center(
                       child: Text(
-                        filter == 'Today' &&
-                                !DateUtils.isSameDay(
-                                  _selectedDate,
-                                  DateTime.now(),
-                                )
+                        filter == _OrderFilter.date && _pickedDate != null
                             ? DateFormat('dd MMM').format(_selectedDate)
-                            : filter,
+                            : filter.label,
                         style: TextStyle(
                           color:
                               selected ? Colors.white : const Color(0xFF13243A),
@@ -405,147 +294,4 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
           }).toList(),
     ),
   );
-
-  Widget _saleTile(SaleHistory sale) {
-    final currency = NumberFormat.currency(
-      locale: 'en_IN',
-      symbol: '₹',
-      decimalDigits: 2,
-    );
-    final id =
-        sale.transactionId
-            .substring(
-              0,
-              sale.transactionId.length > 8 ? 8 : sale.transactionId.length,
-            )
-            .toUpperCase();
-    final synced = sale.status == 'SYNCED';
-    final pending = sale.status == 'PENDING';
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: LoackerCard(
-        padding: const EdgeInsets.fromLTRB(13, 10, 10, 10),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    '#ORD-$id',
-                    style: const TextStyle(
-                      fontWeight: FontWeight.w800,
-                      fontSize: 18,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 125),
-                  child: LoackerBadge(
-                    label: currency.format(sale.totalAmount),
-                    fontSize: 16,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 9),
-            ...sale.items.map(
-              (item) => Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: Row(
-                  children: [
-                    LoackerProductImage(
-                      imageUrl: _productImages[item.productId],
-                      size: 66,
-                    ),
-                    const SizedBox(width: 15),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${item.productName} × ${item.quantity}',
-                            style: const TextStyle(fontSize: 15, height: 1.25),
-                          ),
-                          for (final child in item.children)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4, left: 2),
-                              child: Text(
-                                '• ${child['productName'] ?? 'Child'} × ${child['quantity'] ?? 0}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.2,
-                                  color: Colors.blueGrey,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            ),
-            const Divider(height: 10, color: Color(0xFFF0EDEE)),
-            SizedBox(
-              width: double.infinity,
-              child: Wrap(
-                alignment: WrapAlignment.spaceBetween,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Icon(Icons.calendar_today_outlined, size: 18),
-                      const SizedBox(width: 9),
-                      Flexible(
-                        child: Text(
-                          DateFormat(
-                            'dd MMM yyyy, hh:mm a',
-                          ).format(sale.createdAt.toLocal()),
-                          style: const TextStyle(fontSize: 12),
-                        ),
-                      ),
-                    ],
-                  ),
-                  LoackerBadge(
-                    label:
-                        synced
-                            ? 'Synced'
-                            : pending
-                            ? 'Pending Sync'
-                            : sale.status.replaceAll('_', ' '),
-                    icon:
-                        synced
-                            ? Icons.check
-                            : pending
-                            ? Icons.schedule
-                            : Icons.error_outline,
-                    color:
-                        synced
-                            ? const Color(0xFF076900)
-                            : pending
-                            ? const Color(0xFF916000)
-                            : const Color(0xFFB0000A),
-                    background:
-                        synced
-                            ? const Color(0xFFE1FFD7)
-                            : pending
-                            ? const Color(0xFFFFF2CF)
-                            : loackerBlush,
-                    fontSize: 12,
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  Widget _localTile(QueuedSale sale) => _saleTile(_historyFromLocal(sale));
 }

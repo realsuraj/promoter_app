@@ -220,7 +220,10 @@ void main() {
     await punchIn(tester);
     await allowLocation(tester);
     expect(location.appSettingsOpened, 1);
-    expect(find.textContaining('Allow all the time'), findsOneWidget);
+    expect(
+      find.text('Choose "Allow all the time" in app location settings.'),
+      findsOneWidget,
+    );
     expect(allowed, isNull);
     location.permission = LocationPermission.always;
     await returnFromSettings(tester);

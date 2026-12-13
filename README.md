@@ -43,3 +43,5 @@ Offline access-file sessions save fixes locally and require administrator CSV im
 The debug APK uses the emulator API address `http://10.0.2.2:8080/api/v1`. Physical devices need a reachable API_BASE_URL at build time.
 
 Attendance checks passed with `flutter test test/attendance_permission_test.dart test/shift_schedule_test.dart test/promoter_models_test.dart test/offline_storage_test.dart` and Android service/uploader tests. The broader pre-existing layout and access-file tests still contain outdated branding and fixture assumptions.
+
+Mobile database version 13 links saved GPS fixes and punches to attendance days. Presence CSV exports group linked evidence under its assigned work date and include raw fixes for administrator verification. Existing offline records remain available across upgrades.

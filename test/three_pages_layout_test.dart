@@ -16,6 +16,7 @@ import 'package:promoter_kiosk/core/widgets/loacker_page.dart';
 import 'package:promoter_kiosk/features/navigation/promoter_navigation.dart';
 import 'package:promoter_kiosk/features/profile/presentation/profile_screen.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
+import 'package:promoter_kiosk/features/sales/data/sales_orders.dart';
 import 'package:promoter_kiosk/features/sales/domain/promoter_models.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_screen.dart';
@@ -183,6 +184,7 @@ void main() {
         ]);
       });
       final tokens = _Tokens();
+      final api = _UnavailableApi(tokens);
       final revision = ProductsRevisionCubit();
       try {
         var selected = 2;
@@ -190,8 +192,13 @@ void main() {
           MultiRepositoryProvider(
             providers: [
               RepositoryProvider<TokenStore>.value(value: tokens),
-              RepositoryProvider<ApiClient>.value(
-                value: _UnavailableApi(tokens),
+              RepositoryProvider<ApiClient>.value(value: api),
+              RepositoryProvider<SalesOrders>.value(
+                value: SalesOrders(
+                  queue: Future.value(queue),
+                  api: api,
+                  tokens: tokens,
+                ),
               ),
               RepositoryProvider<ProductsRevisionCubit>.value(value: revision),
             ],

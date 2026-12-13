@@ -22,10 +22,12 @@ import '../../attendance/data/attendance_tracking_service.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
+import '../data/sales_orders.dart';
 import 'export_period_dialog.dart';
 import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../domain/models.dart';
 import '../domain/promoter_models.dart';
+import 'order_card.dart';
 import 'products_revision.dart';
 import 'pack_sale_sheet.dart';
 
@@ -41,7 +43,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   late final TokenStore _tokens;
   late final StreamSubscription<int> _productsRevisionSubscription;
   late Future<SalesSummary> _summary;
-  late Future<List<SaleHistory>> _recentSales;
+  late final SalesOrders _orders;
+  late final Stream<SalesOrdersSnapshot> _recentSales;
   late Future<List<Product>> _products;
   late Future<PromoterProfile> _profile;
   late final Future<OfflineSalesQueue> _offlineQueue;
@@ -68,14 +71,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         .read<ProductsRevisionCubit>()
         .stream
         .listen((_) => _onProductsRevision());
-    _offlineQueue = OfflineSalesQueue.open();
+    _orders = context.read<SalesOrders>();
+    _offlineQueue = _orders.queue;
     _ownerId = _tokens.userId();
     WidgetsBinding.instance.addObserver(this);
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
       _onConnectivityChanged,
     );
     _products = _loadLocalProducts();
-    _recentSales = Future.value(const <SaleHistory>[]);
+    _recentSales = _orders.watch(_ownerId, limit: 5);
     _summary = _loadLocalSummary();
     _profile = _loadLocalProfile();
     unawaited(_initializeScreen());
@@ -145,8 +149,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _isOfflineMode = offline || backendDisabled;
-      _recentSales = _loadRecentSales();
-      _refreshDashboard();
+      _refreshDashboard(afterOrders: _orders.refresh(_ownerId));
     });
     unawaited(_refreshProductsFromServer());
   }
@@ -264,89 +267,23 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<List<SaleHistory>> _loadRecentSales() async {
+  Future<SalesSummary> _loadLocalSummary({Future<void>? afterOrders}) async {
+    await afterOrders;
     final ownerId = await _ownerId;
-    if (ownerId == null) return const <SaleHistory>[];
-    final queue = await _offlineQueue;
-    final offlineMode =
-        await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
-    if (!offlineMode) {
-      try {
-        final remote = await _api.getSalesHistory();
-        await queue.saveServerSales(
-          ownerId,
-          remote
-              .map(
-                (sale) => <String, Object?>{
-                  'transactionId': sale.transactionId,
-                  'createdAt': sale.createdAt.toUtc().toIso8601String(),
-                  'status': sale.status,
-                  'items': sale.items
-                      .map(
-                        (item) => <String, Object>{
-                          'productId': item.productId ?? '',
-                          'productName': item.productName,
-                          'sku': item.sku,
-                          'quantity': item.quantity,
-                          'unitPrice': item.unitPrice,
-                          'totalAmount': item.totalAmount,
-                          'children': item.children,
-                        },
-                      )
-                      .toList(growable: false),
-                },
-              )
-              .toList(growable: false),
-        );
-      } catch (_) {}
-    }
-    final local = await queue.recent(ownerId);
-    return local.map(_saleHistoryFromLocal).toList(growable: false);
-  }
-
-  Future<SalesSummary> _loadLocalSummary() async {
-    await _recentSales;
-    final ownerId = await _ownerId;
-    if (ownerId == null)
+    if (ownerId == null) {
       return const SalesSummary(todayRevenue: 0, unitsSold: 0);
+    }
     final queue = await _offlineQueue;
     return queue.todaySummary(ownerId);
-  }
-
-  SaleHistory _saleHistoryFromLocal(QueuedSale sale) {
-    final items = sale.items
-        .map((item) {
-          final quantity = (item['quantity'] as num?)?.toInt() ?? 0;
-          final price = (item['unitPrice'] as num?)?.toDouble() ?? 0;
-          return SaleHistoryItem(
-            productName: item['productName']?.toString() ?? 'Product',
-            sku: item['sku']?.toString() ?? '',
-            quantity: quantity,
-            unitPrice: price,
-            totalAmount: quantity * price,
-            children:
-                (item['children'] as List? ?? const [])
-                    .map((child) => Map<String, Object>.from(child as Map))
-                    .toList(),
-          );
-        })
-        .toList(growable: false);
-    return SaleHistory(
-      transactionId: sale.serverTransactionId ?? sale.idempotencyKey,
-      createdAt: sale.createdAt.toLocal(),
-      totalAmount: items.fold<double>(0, (sum, item) => sum + item.totalAmount),
-      status: sale.status,
-      items: items,
-    );
   }
 
   Future<void> _syncQueuedSales() async {
     if (_syncing || !_hasNetwork || !mounted) {
       return;
     }
-    if (await _tokens.isBackendDisabled()) return;
     _syncing = true;
     try {
+      if (await _tokens.isBackendDisabled()) return;
       final queue = await _offlineQueue;
       final ownerId = await _ownerId;
       if (ownerId == null) return;
@@ -358,11 +295,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             items: _serverItems(sale.items),
             idempotencyKey: sale.idempotencyKey,
           );
-          await queue.saveServerTransactionId(
+          await queue.markSynced(
             sale.idempotencyKey,
-            serverTransactionId,
+            serverTransactionId: serverTransactionId,
           );
-          await queue.markSynced(sale.idempotencyKey);
         } on DioException catch (error) {
           await _recordSyncFailure(queue, sale.idempotencyKey, error);
         } catch (error) {
@@ -396,6 +332,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     await _syncQueuedSales();
     if (!mounted) return;
+    setState(() => _summary = _loadLocalSummary());
     final pending =
         _queuedSales
             .where((sale) => sale.status == 'PENDING' && sale.syncEligible)
@@ -491,8 +428,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         items: _serverItems(items),
         idempotencyKey: key,
       );
-      await queue.saveServerTransactionId(key, serverTransactionId);
-      await queue.markSynced(key);
+      await queue.markSynced(key, serverTransactionId: serverTransactionId);
       await _loadQueuedSales();
       return 'SYNCED';
     } on DioException catch (error) {
@@ -545,15 +481,23 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<bool> _offlineModeEnabled() async =>
       await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
 
-  void _refreshDashboard() {
-    _summary = _loadLocalSummary();
+  void _refreshDashboard({Future<void>? afterOrders}) {
+    _summary = _loadLocalSummary(afterOrders: afterOrders);
     _profile = _loadProfile();
   }
 
-  void _refresh() {
-    _recentSales = _loadRecentSales();
-    _refreshDashboard();
-    _products = _refreshProductsFromServer();
+  Future<void> _refresh() {
+    final refresh = _orders.refresh(_ownerId);
+    setState(() {
+      _refreshDashboard(afterOrders: refresh);
+      _products = _refreshProductsFromServer();
+    });
+    return refresh;
+  }
+
+  Future<void> _refreshAndSync() async {
+    await Future.wait([_refresh(), _syncQueuedSales()]);
+    if (mounted) setState(() => _summary = _loadLocalSummary());
   }
 
   Future<PromoterProfile> _loadProfile() async {
@@ -639,10 +583,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         ),
         IconButton(
           tooltip: 'Refresh',
-          onPressed: () {
-            setState(_refresh);
-            unawaited(_syncQueuedSales());
-          },
+          onPressed: _refreshAndSync,
           icon: const KioskIcon('refresh', color: Colors.white),
         ),
         PopupMenuButton<String>(
@@ -650,7 +591,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           onSelected: (action) {
             switch (action) {
               case 'details':
-                _showSalesDetails();
+                _showSalesDetails(_orders.watch(_ownerId, limit: 5));
               case 'presence':
                 _exportLocalData(ExportDataType.presence);
               case 'logout':
@@ -672,10 +613,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         ),
       ],
       child: RefreshIndicator(
-        onRefresh: () async {
-          setState(_refresh);
-          await _syncQueuedSales();
-        },
+        onRefresh: _refreshAndSync,
         child: LoackerHomeLayout(
           headerBuilder:
               (compact) => _LocationHeader(profile: _profile, compact: compact),
@@ -684,8 +622,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           summary: FutureBuilder<SalesSummary>(
             future: _summary,
             builder: (context, snapshot) {
-              if (snapshot.hasError)
-                return _LoadError(onRetry: () => setState(_refresh));
+              if (snapshot.hasError) return _LoadError(onRetry: _refresh);
               if (!snapshot.hasData)
                 return const Center(child: CircularProgressIndicator());
               return _SummarySection(summary: snapshot.data!);
@@ -724,7 +661,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         ],
       ),
       const SizedBox(height: 4),
-      _recentSalesList(),
+      _recentSalesList(_recentSales),
       const SizedBox(height: 16),
       LoackerCard(
         key: const ValueKey('home-exports'),
@@ -778,7 +715,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     ],
   );
 
-  Future<void> _showSalesDetails() => showModalBottomSheet<void>(
+  Future<void> _showSalesDetails(
+    Stream<SalesOrdersSnapshot> orders,
+  ) => showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
@@ -817,7 +756,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                         ],
                       ),
                       const SizedBox(height: 8),
-                      _recentSalesList(),
+                      _recentSalesList(orders),
                       if (!_hasNetwork || _hasUnsyncedSales) ...[
                         const SizedBox(height: 16),
                         Card(
@@ -929,100 +868,38 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         ),
   );
 
-  Widget _recentSalesList() => FutureBuilder<List<SaleHistory>>(
-    future: _recentSales,
-    builder: (context, snapshot) {
-      if (!snapshot.hasData && _queuedSales.isEmpty) {
-        return const Padding(
-          padding: EdgeInsets.symmetric(vertical: 24),
-          child: Center(child: CircularProgressIndicator()),
-        );
-      }
-      final recent = List<SaleHistory>.of(
-        snapshot.data ?? const <SaleHistory>[],
-      )..sort((a, b) => b.createdAt.compareTo(a.createdAt));
-      final tiles = <Widget>[];
-      final currency = NumberFormat.currency(
-        locale: 'en_IN',
-        symbol: '\u20B9',
-        decimalDigits: 2,
+  Widget _recentSalesList(Stream<SalesOrdersSnapshot> orders) =>
+      StreamBuilder<SalesOrdersSnapshot>(
+        stream: orders,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const LoackerCard(
+              child: Text('Could not load saved orders.'),
+            );
+          }
+          final data = snapshot.data;
+          if (data == null) {
+            return const Padding(
+              padding: EdgeInsets.symmetric(vertical: 24),
+              child: Center(child: CircularProgressIndicator()),
+            );
+          }
+          if (data.orders.isEmpty) {
+            return const LoackerCard(child: Text('No sales recorded yet.'));
+          }
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              for (final sale in data.orders)
+                OrderCard(
+                  key: ValueKey('recent-order-${sale.transactionId}'),
+                  sale: sale,
+                  productImages: data.productImages,
+                ),
+            ],
+          );
+        },
       );
-      for (final sale in recent.take(5)) {
-        final shortId =
-            sale.transactionId
-                .substring(
-                  0,
-                  sale.transactionId.length > 8 ? 8 : sale.transactionId.length,
-                )
-                .toUpperCase();
-        final products = sale.items
-            .map((item) {
-              final children = item.children.map(
-                (child) =>
-                    '  \u2022 ${child['productName'] ?? 'Child'} \u00D7 ${child['quantity'] ?? 0}',
-              );
-              return [
-                '${item.productName} \u00D7 ${item.quantity}',
-                ...children,
-              ].join('\n');
-            })
-            .join('\n');
-        tiles.add(
-          Padding(
-            key: ValueKey('recent-order-${sale.transactionId}'),
-            padding: const EdgeInsets.only(bottom: 8),
-            child: LoackerCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    spacing: 12,
-                    runSpacing: 6,
-                    children: [
-                      Text(
-                        '#ORD-$shortId',
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      Text(
-                        currency.format(sale.totalAmount),
-                        style: const TextStyle(
-                          color: loackerAccent,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 8),
-                  Text(products),
-                  const SizedBox(height: 8),
-                  Text(
-                    DateFormat(
-                      'dd MMM yyyy, hh:mm a',
-                    ).format(sale.createdAt.toLocal()),
-                    style: const TextStyle(
-                      fontSize: 12,
-                      color: Colors.blueGrey,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-      }
-      if (tiles.isEmpty) {
-        return const LoackerCard(child: Text('No sales recorded yet.'));
-      }
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: tiles,
-      );
-    },
-  );
 
   int get _cartItemCount =>
       _cartQuantities.values.fold(0, (sum, quantity) => sum + quantity);
@@ -1081,8 +958,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
               setState(() {
                 _cartItems = [];
                 _cartQuantities.clear();
-                _refresh();
               });
+              unawaited(_refresh());
               final offline =
                   await _tokens.isOfflineSession() ||
                   await _tokens.isBackendDisabled();
@@ -1267,6 +1144,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
       }
       var permission = await Geolocator.checkPermission();
       if (permission == LocationPermission.denied) {
+        if (!mounted || !await showLocationPermissionHint(context)) return;
         permission = await Geolocator.requestPermission();
       }
       if (permission == LocationPermission.deniedForever ||

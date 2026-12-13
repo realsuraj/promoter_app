@@ -7,6 +7,7 @@ import 'core/network/api_client.dart';
 import 'core/security/token_store.dart';
 import 'features/attendance/data/attendance_tracking_service.dart';
 import 'features/authentication/data/offline_access_service.dart';
+import 'features/sales/data/sales_orders.dart';
 import 'features/sales/presentation/products_revision.dart';
 
 void main() {
@@ -17,6 +18,7 @@ void main() {
       providers: [
         RepositoryProvider<TokenStore>.value(value: dependencies.tokenStore),
         RepositoryProvider<ApiClient>.value(value: dependencies.apiClient),
+        RepositoryProvider<SalesOrders>.value(value: dependencies.salesOrders),
         RepositoryProvider<OfflineAccessService>.value(
           value: dependencies.offlineAccessService,
         ),

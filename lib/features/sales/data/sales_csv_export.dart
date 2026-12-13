@@ -25,12 +25,28 @@ class SalesCsvExport {
     'sequence_number',
     'presence_status',
     'distance_meters',
+    'attendance_day_id',
+    'location_id',
+    'work_date',
   ];
 
   static String encode(Map<String, Object?> snapshot) {
     final ownerId = snapshot['ownerId']! as String;
     final targetLocation = snapshot['targetLocation'];
     final rows = <List<Object?>>[columns];
+    final attendanceRows = <String, List<List<Object?>>>{};
+    final legacyRows = <List<Object?>>[];
+    void addAttendance(String type, Map<String, Object?> values) {
+      final id = values['attendance_day_id'];
+      final row = _record(type, values);
+      if (id is String && id.startsWith('$ownerId/')) {
+        attendanceRows.putIfAbsent(id, () => []).add(row);
+      } else {
+        values.remove('attendance_day_id');
+        legacyRows.add(_record(type, values));
+      }
+    }
+
     for (final raw in snapshot['sales']! as List) {
       final sale = raw as Map;
       final accessId = sale['accessId'];
@@ -54,44 +70,54 @@ class SalesCsvExport {
     }
     for (final raw in snapshot['presence']! as List) {
       final record = raw as Map;
-      rows.add(
-        _record('presence', {
-          'owner_id': ownerId,
-          'access_id': record['access_id'],
-          'presence_id': record['presence_id'],
-          'presence_json': jsonEncode({
-            'locationId': record['location_id'],
-            'locationName': record['location_name'],
-            'checkedInAtUtc': record['checked_in_at'],
-            'checkedOutAtUtc': record['checked_out_at'],
-            if (targetLocation is Map) 'targetLocation': targetLocation,
-          }),
+      addAttendance('presence', {
+        'owner_id': ownerId,
+        'access_id': record['access_id'],
+        'presence_id': record['presence_id'],
+        'attendance_day_id': record['attendance_day_id'],
+        'presence_json': jsonEncode({
+          'locationId': record['location_id'],
+          'locationName': record['location_name'],
+          'checkedInAtUtc': record['checked_in_at'],
+          'checkedOutAtUtc': record['checked_out_at'],
+          if (targetLocation is Map) 'targetLocation': targetLocation,
         }),
-      );
+      });
     }
     for (final raw in snapshot['locationEvents']! as List) {
       final record = raw as Map;
       final event = record['event'] as Map;
+      addAttendance('location_event', {
+        'owner_id': ownerId,
+        'access_id': event['accessId'],
+        'event_id': event['eventId'],
+        'attendance_day_id': record['attendanceDayId'],
+        'location_id': event['locationId'],
+        if (targetLocation is Map)
+          'presence_json': jsonEncode({'targetLocation': targetLocation}),
+        'captured_at_utc': event['capturedAt'],
+        'latitude': event['latitude'],
+        'longitude': event['longitude'],
+        'accuracy_meters': event['accuracyMeters'],
+        'source': event['source'],
+        'mock_location': event['mockLocation'],
+        'device_id': event['deviceId'],
+        'sequence_number': event['sequence'],
+        'presence_status': event['presenceStatus'],
+        'distance_meters': event['distanceMeters'],
+      });
+    }
+    for (final id in attendanceRows.keys.toList()..sort()) {
       rows.add(
-        _record('location_event', {
+        _record('attendance_day', {
           'owner_id': ownerId,
-          'access_id': event['accessId'],
-          'event_id': event['eventId'],
-          if (targetLocation is Map)
-            'presence_json': jsonEncode({'targetLocation': targetLocation}),
-          'captured_at_utc': event['capturedAt'],
-          'latitude': event['latitude'],
-          'longitude': event['longitude'],
-          'accuracy_meters': event['accuracyMeters'],
-          'source': event['source'],
-          'mock_location': event['mockLocation'],
-          'device_id': event['deviceId'],
-          'sequence_number': event['sequence'],
-          'presence_status': event['presenceStatus'],
-          'distance_meters': event['distanceMeters'],
+          'attendance_day_id': id,
+          'work_date': id.substring(ownerId.length + 1),
         }),
       );
+      rows.addAll(attendanceRows[id]!);
     }
+    rows.addAll(legacyRows);
     return '${CsvCodec.encode(rows)}\r\n';
   }
 

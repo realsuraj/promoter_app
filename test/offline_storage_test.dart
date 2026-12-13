@@ -25,7 +25,7 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
-  for (final version in [1, 3, 4, 7, 8]) {
+  for (final version in [1, 3, 4, 7, 8, 12]) {
     test('upgrades schema $version without losing legacy data', () async {
       final directory = await Directory.systemTemp.createTemp(
         'kiosk-migration-',
@@ -77,6 +77,26 @@ void main() {
             location_id TEXT, location_name TEXT, password_salt TEXT,
             password_verifier TEXT, saved_at TEXT)''');
           }
+          if (version == 12) {
+            await database.execute('''CREATE TABLE queued_location_events(
+              event_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, event_json TEXT NOT NULL,
+              captured_at TEXT NOT NULL, status TEXT NOT NULL, server_status TEXT,
+              created_at TEXT NOT NULL, attempt_count INTEGER NOT NULL DEFAULT 0, last_error TEXT
+            )''');
+            await database.execute('''CREATE TABLE local_presence(
+              presence_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, access_id TEXT NOT NULL,
+              location_id TEXT NOT NULL, location_name TEXT NOT NULL, checked_in_at TEXT NOT NULL,
+              checked_out_at TEXT
+            )''');
+            await database.execute('''INSERT INTO queued_location_events
+              (event_id,owner_id,event_json,captured_at,status,server_status,created_at)
+              VALUES('fix','owner','{"eventId":"fix","capturedAt":"2026-12-12T00:15:00Z"}',
+                '2026-12-12T00:15:00Z','SYNCED','WITHIN_GEOFENCE','2026-12-12T00:15:00Z')
+            ''');
+            await database.execute('''INSERT INTO local_presence
+              VALUES('punch','owner','access','location','Kiosk','2026-12-12T00:00:00Z',NULL)
+            ''');
+          }
         },
       );
       await old.close();
@@ -92,7 +112,36 @@ void main() {
           ),
           1,
         );
-        expect(await queue.presence('owner'), isEmpty);
+        if (version == 12) {
+          expect(
+            (await queue.locationEvents('owner')).single.serverStatus,
+            'WITHIN_GEOFENCE',
+          );
+          await queue.saveProfile('owner', {
+            'id': 'owner',
+            'shiftStartsAt': '22:00',
+            'shiftEndsAt': '06:00',
+            'shiftTimezone': 'Asia/Kolkata',
+            'locationId': 'location',
+            'locationName': 'Kiosk',
+          });
+          final snapshot = await queue.exportSnapshot('owner');
+          expect(
+            (snapshot['attendanceDays'] as List).single['work_date'],
+            '2026-12-11',
+          );
+          expect(
+            (snapshot['presence'] as List).single['attendance_day_id'],
+            'owner/2026-12-11',
+          );
+          expect(
+            (snapshot['locationEvents'] as List).single['attendanceDayId'],
+            'owner/2026-12-11',
+          );
+          expect(await database.rawQuery('PRAGMA foreign_key_check'), isEmpty);
+        } else {
+          expect(await queue.presence('owner'), isEmpty);
+        }
       } finally {
         await queue.close();
         await directory.delete(recursive: true);
@@ -195,6 +244,12 @@ void main() {
     final filename = '${directory.path}/gps.db';
     var queue = await OfflineSalesQueue.open(databaseFile: filename);
     try {
+      await queue.saveProfile('owner', {
+        'id': 'owner',
+        'shiftStartsAt': '09:00',
+        'shiftEndsAt': '17:00',
+        'shiftTimezone': 'UTC',
+      });
       for (final status in ['IN', 'OUT']) {
         await queue.enqueueLocationEvent(
           ownerId: 'owner',
@@ -228,7 +283,15 @@ void main() {
       );
       final rows =
           csv.skip(1).map((row) => Map.fromIterables(csv.first, row)).toList();
-      expect(rows.map((row) => row['presence_status']), ['IN', 'OUT']);
+      expect(rows.map((row) => row['record_type']), [
+        'attendance_day',
+        'location_event',
+        'location_event',
+      ]);
+      expect(rows.map((row) => row['attendance_day_id']).toSet(), {
+        'owner/2026-12-12',
+      });
+      expect(rows.skip(1).map((row) => row['presence_status']), ['IN', 'OUT']);
       expect(rows.last['distance_meters'], '150.0');
     } finally {
       await queue.close();

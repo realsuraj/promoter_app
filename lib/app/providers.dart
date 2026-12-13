@@ -6,6 +6,7 @@ import '../core/security/token_store.dart';
 import '../features/attendance/data/attendance_tracking_service.dart';
 import '../features/authentication/data/offline_access_service.dart';
 import '../features/sales/data/offline_sales_queue.dart';
+import '../features/sales/data/sales_orders.dart';
 import '../features/sales/presentation/products_revision.dart';
 
 class AppDependencies {
@@ -14,6 +15,11 @@ class AppDependencies {
       productsRevision = ProductsRevisionCubit() {
     apiClient = ApiClient(tokenStore);
     offlineQueue = OfflineSalesQueue.open();
+    salesOrders = SalesOrders(
+      queue: offlineQueue,
+      api: apiClient,
+      tokens: tokenStore,
+    );
     offlineAccessService = OfflineAccessService(queue: offlineQueue);
     attendanceTrackingService = AttendanceTrackingService(
       api: apiClient,
@@ -25,6 +31,7 @@ class AppDependencies {
   final TokenStore tokenStore;
   late final ApiClient apiClient;
   late final Future<OfflineSalesQueue> offlineQueue;
+  late final SalesOrders salesOrders;
   late final OfflineAccessService offlineAccessService;
   late final AttendanceTrackingService attendanceTrackingService;
   final ProductsRevisionCubit productsRevision;

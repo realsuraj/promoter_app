@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
 import '../domain/shift_schedule.dart';
+import '../domain/local_attendance_day.dart';
 import '../../../core/security/token_store.dart';
 import '../../sales/data/offline_sales_queue.dart';
 import '../../sales/domain/promoter_models.dart';
@@ -304,6 +305,10 @@ class AttendanceTrackingService {
       if (defaultTargetPlatform == TargetPlatform.android) {
         final configuration = <String, Object?>{
           'ownerId': ownerId,
+          'attendanceDay': LocalAttendanceDay.fromProfile(
+            profile,
+            _shiftStart(profile, localEnd),
+          ),
           'databasePath': (await _queue).databasePath,
           'deviceId': await _tokens.locationDeviceId(),
           'accessId': await _tokens.importedAccessId(),
@@ -454,6 +459,7 @@ class AttendanceTrackingService {
       );
       final sequence = await queue.nextLocationSequence(deviceId);
       final event = <String, Object?>{
+        'attendanceDay': LocalAttendanceDay.fromProfile(profile, capturedAt),
         'eventId': const Uuid().v4(),
         'latitude': position.latitude,
         'longitude': position.longitude,

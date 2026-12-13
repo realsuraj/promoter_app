@@ -8,6 +8,70 @@ import 'package:geolocator/geolocator.dart';
 
 import '../../../core/security/token_store.dart';
 
+class LocationPermissionHint extends StatelessWidget {
+  const LocationPermissionHint({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colors.secondaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: const Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(Icons.touch_app_outlined, size: 20),
+          SizedBox(width: 8),
+          Expanded(
+            child: Text.rich(
+              TextSpan(
+                children: [
+                  TextSpan(text: 'For attendance, choose '),
+                  TextSpan(
+                    text: 'Allow all the time / Always allow',
+                    style: TextStyle(fontWeight: FontWeight.bold),
+                  ),
+                  TextSpan(
+                    text:
+                        ' and enable precise location. If you only see '
+                        '“While using the app” first, select it, then choose '
+                        'the always option in location settings.',
+                  ),
+                ],
+              ),
+              style: TextStyle(fontSize: 14, height: 1.35),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+Future<bool> showLocationPermissionHint(BuildContext context) async =>
+    await showDialog<bool>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Location permission'),
+            content: const LocationPermissionHint(),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context, false),
+                child: const Text('Not now'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, true),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+    ) ??
+    false;
+
 /// Shows the location disclosure and asks for permission without blocking the
 /// promoter from opening the app when they choose Not now.
 Future<bool> showLocationConsentPrompt(BuildContext context) async {
@@ -200,24 +264,28 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
     ),
     titlePadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
     contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
-    content: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Text(
-          'Your location is checked every 15 minutes during your assigned shift. '
-          'Tracking stops when your shift ends. '
-          'Kiosk coordinates are needed to verify attendance.',
-          style: TextStyle(fontSize: 14, height: 1.35),
-        ),
-        if (_message != null) ...[
-          const SizedBox(height: 8),
-          Text(
-            _message!,
-            style: TextStyle(color: Theme.of(context).colorScheme.error),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Text(
+            'Your location is checked every 15 minutes during your assigned shift. '
+            'Tracking stops when your shift ends. '
+            'Kiosk coordinates are needed to verify attendance.',
+            style: TextStyle(fontSize: 14, height: 1.35),
           ),
+          const SizedBox(height: 12),
+          const LocationPermissionHint(),
+          if (_message != null) ...[
+            const SizedBox(height: 8),
+            Text(
+              _message!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
+            ),
+          ],
         ],
-      ],
+      ),
     ),
     actionsPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
     actions: [
