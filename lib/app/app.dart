@@ -2,9 +2,12 @@
 
 import 'package:flutter/material.dart';
 import 'dart:async';
+import 'dart:io';
+import 'dart:typed_data';
 import '../core/widgets/loacker_brand.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../core/network/api_client.dart';
 import '../core/security/token_store.dart';
@@ -13,6 +16,7 @@ import '../features/authentication/data/offline_access_service.dart';
 import '../features/authentication/data/repositories/auth_repository_impl.dart';
 import '../features/authentication/presentation/bloc/auth_cubit.dart';
 import '../features/authentication/presentation/login_screen.dart';
+import '../features/authentication/presentation/offline_access_dialog.dart';
 import '../features/authentication/presentation/password_change_screen.dart';
 import '../features/sales/presentation/sales_screen.dart';
 import '../features/sales/presentation/sales_history_screen.dart';
@@ -36,6 +40,9 @@ class _PromoterAppState extends State<PromoterApp> {
   late final GoRouter _router;
   late final AuthCubit _authCubit;
   late final StreamSubscription<AuthState> _authSubscription;
+  StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
+  SharedMediaFile? _pendingSharedFile;
+  bool _handlingSharedFile = false;
 
   @override
   void initState() {
@@ -123,15 +130,105 @@ class _PromoterAppState extends State<PromoterApp> {
         ),
       ],
     );
-    _authSubscription = _authCubit.stream.listen((_) => _router.refresh());
+    _authSubscription = _authCubit.stream.listen((_) {
+      _router.refresh();
+      unawaited(_processPendingSharedFile());
+    });
+    _shareSubscription = ReceiveSharingIntent.instance.getMediaStream().listen(
+      _handleSharedFiles,
+    );
+    unawaited(
+      ReceiveSharingIntent.instance
+          .getInitialMedia()
+          .then(_handleSharedFiles)
+          .catchError((Object _) {}),
+    );
   }
 
   @override
   void dispose() {
     _authSubscription.cancel();
+    _shareSubscription?.cancel();
     _authCubit.close();
     _router.dispose();
     super.dispose();
+  }
+
+  void _handleSharedFiles(List<SharedMediaFile> files) {
+    if (!mounted || _pendingSharedFile != null || _handlingSharedFile) return;
+    final shared =
+        files.where((file) {
+          final path = file.path.toLowerCase();
+          return path.endsWith('.csv');
+        }).firstOrNull;
+    if (shared == null) return;
+    _pendingSharedFile = shared;
+    unawaited(_processPendingSharedFile());
+  }
+
+  Future<void> _processPendingSharedFile() async {
+    final auth = _authCubit.state;
+    final shared = _pendingSharedFile;
+    if (!mounted ||
+        shared == null ||
+        _handlingSharedFile ||
+        auth.isLoading ||
+        auth.status == AuthStatus.initial) {
+      return;
+    }
+    final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
+    if (dialogContext == null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        unawaited(_processPendingSharedFile());
+      });
+      return;
+    }
+
+    _handlingSharedFile = true;
+    _pendingSharedFile = null;
+    try {
+      if (auth.isAuthenticated) {
+        await showDialog<void>(
+          context: dialogContext,
+          builder:
+              (dialogContext) => AlertDialog(
+                title: const Text('Already logged in'),
+                content: const Text(
+                  'You are already logged in. Sign out before using a shared access file.',
+                ),
+                actions: [
+                  TextButton(
+                    onPressed: () => Navigator.of(dialogContext).pop(),
+                    child: const Text('OK'),
+                  ),
+                ],
+              ),
+        );
+      } else {
+        final bytes = await File(shared.path).readAsBytes();
+        if (!mounted) return;
+        await showDialog<void>(
+          context: dialogContext,
+          barrierDismissible: false,
+          builder:
+              (_) => OfflineAccessDialog(
+                initialFile: Uint8List.fromList(bytes),
+                initialFileName: shared.path.split(Platform.pathSeparator).last,
+              ),
+        );
+      }
+      await ReceiveSharingIntent.instance.reset();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(dialogContext).showSnackBar(
+          SnackBar(
+            content: Text('Could not open the shared access file: $error'),
+          ),
+        );
+      }
+    } finally {
+      _handlingSharedFile = false;
+    }
   }
 
   @override
