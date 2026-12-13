@@ -164,6 +164,12 @@ class ApiClient {
         .toList();
   }
 
+  String get locationUploadUrl {
+    final url = _dio.options.baseUrl;
+    return (url.endsWith('/') ? url.substring(0, url.length - 1) : url) +
+        '/promoter/location-events/batch';
+  }
+
   Future<PromoterProfile> getPromoterProfile() async {
     final response = await _dio.get<Map<String, dynamic>>('/promoter/profile');
     return PromoterProfile.fromJson(response.data!);

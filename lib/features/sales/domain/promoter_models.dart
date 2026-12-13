@@ -20,6 +20,7 @@ class PromoterProfile {
     required this.trackingAuthorized,
     required this.serverTime,
     required this.trackingAuthorizedUntil,
+    this.locationUploadToken,
   });
 
   final String id;
@@ -42,6 +43,7 @@ class PromoterProfile {
   final bool trackingAuthorized;
   final DateTime serverTime;
   final DateTime? trackingAuthorizedUntil;
+  final String? locationUploadToken;
 
   bool get hasLocationAndShift => locationId != null && shiftId != null;
   bool get hasGeofence => latitude != null && longitude != null;
@@ -95,6 +97,7 @@ class PromoterProfile {
             DateTime.now().toUtc(),
         trackingAuthorizedUntil:
             _date(json['trackingAuthorizedUntil'])?.toUtc(),
+        locationUploadToken: json['locationUploadToken'] as String?,
       );
 }
 

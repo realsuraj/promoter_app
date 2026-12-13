@@ -29,6 +29,8 @@ import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.time.Instant
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Owns GPS and durable writes independently of the Flutter activity/engine. */
 class AttendanceLocationService : Service(), LocationListener {
@@ -78,6 +80,9 @@ class AttendanceLocationService : Service(), LocationListener {
     private var acquiring = false
     private var bestFix: Location? = null
     private var nextSampleElapsed = 0L
+    private val uploadWorker = Executors.newSingleThreadExecutor()
+    private val uploading = AtomicBoolean(false)
+    @Volatile private var nextUploadElapsed = 0L
     private val tick = object : Runnable {
         override fun run() {
             val settings = config ?: return
@@ -89,6 +94,7 @@ class AttendanceLocationService : Service(), LocationListener {
             if (now >= settings.getLong("from") && !acquiring && SystemClock.elapsedRealtime() >= nextSampleElapsed) {
                 requestFix()
             }
+            if (now >= settings.getLong("from")) uploadPending()
             handler.postDelayed(this, minOf(30_000L, settings.getLong("until") - now))
         }
     }
@@ -151,7 +157,7 @@ class AttendanceLocationService : Service(), LocationListener {
                 arrayOf(settings.getString("ownerId"), settings.getString("punchedAt"))
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
-                    (Instant.parse(cursor.getString(0)).toEpochMilli() + INTERVAL - System.currentTimeMillis()).coerceIn(0, INTERVAL)
+                    (nextBoundary(settings, Instant.parse(cursor.getString(0)).toEpochMilli()) - System.currentTimeMillis()).coerceIn(0, INTERVAL)
                 } else 0L
             }
         }
@@ -209,13 +215,38 @@ class AttendanceLocationService : Service(), LocationListener {
         }
         try {
             saveLocation(settings, location)
-            nextSampleElapsed = SystemClock.elapsedRealtime() + INTERVAL
+            nextSampleElapsed = SystemClock.elapsedRealtime() +
+                (nextBoundary(settings, location.time) - System.currentTimeMillis()).coerceAtLeast(0)
             finishFix()
+            uploadPending()
         } catch (error: Exception) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
             Log.e("AttendanceTracking", "Could not save GPS sample to SQLite", error)
             showNotification("App is running in background. Could not save location; retrying.")
+        }
+    }
+
+    private fun nextBoundary(settings: JSONObject, capturedAt: Long): Long {
+        val start = settings.getLong("from")
+        return start + ((capturedAt - start).coerceAtLeast(0) / INTERVAL + 1) * INTERVAL
+    }
+
+    private fun uploadPending() {
+        val settings = config ?: return
+        if (settings.optString("uploadToken").isBlank() || settings.optString("uploadUrl").isBlank() ||
+            SystemClock.elapsedRealtime() < nextUploadElapsed || !uploading.compareAndSet(false, true)) return
+        val snapshot = JSONObject(settings.toString())
+        uploadWorker.execute {
+            try {
+                AttendanceUploader().upload(snapshot)
+            } catch (error: Exception) {
+                // Acknowledged rows alone are marked synced. Offline fixes stay queued.
+                Log.w("AttendanceTracking", "Location upload deferred; saved samples will retry.")
+            } finally {
+                nextUploadElapsed = SystemClock.elapsedRealtime() + 60_000L
+                uploading.set(false)
+            }
         }
     }
 
@@ -298,6 +329,7 @@ class AttendanceLocationService : Service(), LocationListener {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         finishFix()
+        uploadWorker.shutdownNow()
         wakeLock?.let { if (it.isHeld) it.release() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         super.onDestroy()

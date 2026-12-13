@@ -122,6 +122,15 @@ class AttendanceLocationServiceTest {
         assertEquals(2, events().last().getInt("sequence"))
     }
 
+    @Test fun lateFixesStayAlignedToShiftBoundaries() {
+        val boundary = AttendanceLocationService::class.java.getDeclaredMethod(
+            "nextBoundary", JSONObject::class.java, Long::class.javaPrimitiveType
+        ).apply { isAccessible = true }
+        val start = settings.getLong("from")
+        assertEquals(start + 15 * 60_000L, boundary.invoke(service, settings, start + 30_000L))
+        assertEquals(start + 30 * 60_000L, boundary.invoke(service, settings, start + 15 * 60_000L + 5000L))
+    }
+
     @Test fun ignoresStaleFixAndRetriesWhenGpsReturns() {
         service.onLocationChanged(fix(stale = true))
         assertTrue(events().isEmpty())

@@ -8,6 +8,7 @@ import 'package:geolocator/geolocator.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
+import '../domain/shift_schedule.dart';
 import '../../../core/security/token_store.dart';
 import '../../sales/data/offline_sales_queue.dart';
 import '../../sales/domain/promoter_models.dart';
@@ -32,6 +33,7 @@ class AttendanceTrackingService {
   Duration _authorizationLifetime = Duration.zero;
   PromoterProfile? _trackingProfile;
   String? _nativeConfiguration;
+  String? _uploadToken;
   int _generation = 0;
   static const _android = MethodChannel('promoter_kiosk/attendance');
   static const _sampleInterval = Duration(minutes: 15);
@@ -191,6 +193,7 @@ class AttendanceTrackingService {
     _authorizationTimer?.cancel();
     _authorizationTimer = null;
     _authorizationAge = null;
+    _uploadToken = null;
     await _stopPositionStream();
   }
 
@@ -243,6 +246,8 @@ class AttendanceTrackingService {
           fetched = PromoterProfile.fromJson(cached);
         }
         profile = await _withLocalTargetLocation(ownerId, fetched);
+        if (fetched.locationUploadToken != null)
+          _uploadToken = fetched.locationUploadToken;
         authorizedUntil =
             profile.trackingAuthorized
                 ? profile.trackingAuthorizedUntil?.toLocal()
@@ -310,6 +315,8 @@ class AttendanceTrackingService {
           'longitude': profile.longitude,
           'radius': profile.geofenceRadiusMeters,
           'locationId': profile.locationId,
+          'uploadUrl': offlineMode ? '' : _api.locationUploadUrl,
+          'uploadToken': offlineMode ? '' : (_uploadToken ?? ''),
         };
         if (_authorizationTimer == null || generation != _generation) return;
         final encoded = jsonEncode(configuration);
@@ -396,6 +403,7 @@ class AttendanceTrackingService {
     if (latitude == null || longitude == null) return profile;
     return PromoterProfile.fromJson({
       ...profile.toJson(),
+      'locationUploadToken': profile.locationUploadToken,
       'latitude': latitude,
       'longitude': longitude,
       'geofenceRadiusMeters':
@@ -415,6 +423,11 @@ class AttendanceTrackingService {
         return;
       }
       final capturedAt = position.timestamp.toUtc();
+      final scheduled =
+          _trackingProfile == null
+              ? null
+              : ShiftSchedule.current(_trackingProfile!, capturedAt);
+      if (scheduled == null) return;
       final lastCapturedAt = await (await _queue).latestLocationEventTime(
         ownerId,
       );
@@ -473,62 +486,19 @@ class AttendanceTrackingService {
     }
   }
 
-  DateTime? _localShiftEnd(PromoterProfile profile, DateTime now) {
-    if (!profile.hasLocationAndShift) return null;
-    final startParts = (profile.shiftStartsAt ?? '09:00').split(':');
-    final endParts = (profile.shiftEndsAt ?? '17:00').split(':');
-    final start = Duration(
-      hours: int.tryParse(startParts.first) ?? 9,
-      minutes: startParts.length > 1 ? int.tryParse(startParts[1]) ?? 0 : 0,
-    );
-    final end = Duration(
-      hours: int.tryParse(endParts.first) ?? 17,
-      minutes: endParts.length > 1 ? int.tryParse(endParts[1]) ?? 0 : 0,
-    );
-    final nowOfDay = Duration(hours: now.hour, minutes: now.minute);
-    final crossesMidnight = end.compareTo(start) <= 0;
-    final active =
-        crossesMidnight
-            ? nowOfDay.compareTo(start) >= 0 || nowOfDay.compareTo(end) < 0
-            : nowOfDay.compareTo(start) >= 0 && nowOfDay.compareTo(end) < 0;
-    if (!active) return null;
-    final shiftEndDay =
-        crossesMidnight && nowOfDay.compareTo(start) >= 0
-            ? now.add(const Duration(days: 1))
-            : now;
-    return DateTime(
-      shiftEndDay.year,
-      shiftEndDay.month,
-      shiftEndDay.day,
-      end.inHours,
-      end.inMinutes % 60,
-    );
-  }
+  DateTime? _localShiftEnd(PromoterProfile profile, DateTime now) =>
+      profile.hasLocationAndShift
+          ? ShiftSchedule.current(profile, now)?.end
+          : null;
 
-  DateTime? _nextShiftEnd(PromoterProfile profile, DateTime now) {
-    if (!profile.hasLocationAndShift) return null;
-    final endParts = (profile.shiftEndsAt ?? '17:00').split(':');
-    final endHour = int.tryParse(endParts.first) ?? 17;
-    final endMinute = endParts.length > 1 ? int.tryParse(endParts[1]) ?? 0 : 0;
-    final endToday = DateTime(now.year, now.month, now.day, endHour, endMinute);
-    return now.isBefore(endToday)
-        ? endToday
-        : endToday.add(const Duration(days: 1));
-  }
+  DateTime? _nextShiftEnd(PromoterProfile profile, DateTime now) =>
+      profile.hasLocationAndShift ? ShiftSchedule.next(profile, now).end : null;
 
-  DateTime _shiftStart(PromoterProfile profile, DateTime end) {
-    final parts = (profile.shiftStartsAt ?? '09:00').split(':');
-    final start = DateTime(
-      end.year,
-      end.month,
-      end.day,
-      int.parse(parts[0]),
-      int.parse(parts[1]),
-    );
-    return start.isBefore(end)
-        ? start
-        : DateTime(end.year, end.month, end.day - 1, start.hour, start.minute);
-  }
+  DateTime _shiftStart(PromoterProfile profile, DateTime end) =>
+      ShiftSchedule.current(
+        profile,
+        end.subtract(const Duration(milliseconds: 1)),
+      )!.start;
 
   Future<void> _syncPending(String ownerId) async {
     final queue = await _queue;

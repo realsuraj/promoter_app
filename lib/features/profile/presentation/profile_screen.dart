@@ -1,3 +1,4 @@
+import '../../attendance/domain/shift_schedule.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -24,6 +25,7 @@ class _ProfileScreenState extends State<ProfileScreen>
   late Future<Map<String, Object?>> _data;
   Timer? _refreshTimer;
   bool _busy = false;
+  AttendanceSnapshot? _lastAttendance;
   @override
   void initState() {
     super.initState();
@@ -70,10 +72,12 @@ class _ProfileScreenState extends State<ProfileScreen>
         // The locally cached profile remains available if the server is offline.
       }
     }
-    AttendanceSnapshot? attendance;
-    if (refreshRemote && !backendDisabled && !offlineSession) {
+    AttendanceSnapshot? attendance =
+        !backendDisabled && !offlineSession ? _lastAttendance : null;
+    if (!backendDisabled && !offlineSession) {
       try {
         attendance = await api.getAttendanceToday();
+        _lastAttendance = attendance;
       } catch (_) {}
     }
     return {
@@ -358,17 +362,23 @@ class _ProfileScreenState extends State<ProfileScreen>
         final locationEvents =
             data['locationEvents']! as List<QueuedLocationEvent>;
         final attendance = data['attendance'] as AttendanceSnapshot?;
-        final now = DateTime.now();
+        final profileModel =
+            profile.isNotEmpty
+                ? PromoterProfile.fromJson(Map<String, dynamic>.from(profile))
+                : null;
+        final window =
+            profileModel == null
+                ? null
+                : ShiftSchedule.forWorkDate(profileModel, DateTime.now());
         final todayEvents = locationEvents
             .where((sample) {
-              final captured =
-                  DateTime.tryParse(
-                    sample.event['capturedAt']?.toString() ?? '',
-                  )?.toLocal();
-              return captured != null &&
-                  captured.year == now.year &&
-                  captured.month == now.month &&
-                  captured.day == now.day;
+              final at = DateTime.tryParse(
+                sample.event['capturedAt']?.toString() ?? '',
+              );
+              return at != null &&
+                  window != null &&
+                  !at.isBefore(window.start) &&
+                  at.isBefore(window.end);
             })
             .toList(growable: false);
         return RefreshIndicator(
@@ -443,8 +453,13 @@ class _ProfileScreenState extends State<ProfileScreen>
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text('Samples saved today: ${todayEvents.length}'),
+                            Text(
+                              'Samples saved this shift: ${todayEvents.length}',
+                            ),
                             if (attendance != null) ...[
+                              Text(
+                                'Attendance: ${attendance.dailyStatus.replaceAll('_', ' ')}',
+                              ),
                               Text(
                                 'Verified time: ${attendance.verifiedSeconds ~/ 60} minutes',
                               ),
