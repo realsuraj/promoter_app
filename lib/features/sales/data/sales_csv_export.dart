@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import '../../../core/utils/csv_codec.dart';
+import '../../attendance/domain/attendance_timeline.dart';
 
 class SalesCsvExport {
   static const columns = <String>[
@@ -28,6 +29,15 @@ class SalesCsvExport {
     'attendance_day_id',
     'location_id',
     'work_date',
+    'timezone',
+    'shift_start_utc',
+    'shift_end_utc',
+    'target_minutes',
+    'interval_minutes',
+    'interval_start_utc',
+    'interval_end_utc',
+    'credited_minutes',
+    'verified_minutes',
   ];
 
   static String encode(Map<String, Object?> snapshot) {
@@ -35,6 +45,15 @@ class SalesCsvExport {
     final targetLocation = snapshot['targetLocation'];
     final rows = <List<Object?>>[columns];
     final attendanceRows = <String, List<List<Object?>>>{};
+    final punches = <String, List<Map<String, Object?>>>{};
+    final fixes = <String, List<AttendanceFix>>{};
+    final timelines = {
+      for (final raw in snapshot['attendanceDays'] as List? ?? [])
+        (raw as Map)['id']: AttendanceTimeline(Map<String, Object?>.from(raw)),
+    };
+    final now =
+        DateTime.tryParse(snapshot['exportedAtUtc']?.toString() ?? '') ??
+        DateTime.now();
     final legacyRows = <List<Object?>>[];
     void addAttendance(String type, Map<String, Object?> values) {
       final id = values['attendance_day_id'];
@@ -70,6 +89,11 @@ class SalesCsvExport {
     }
     for (final raw in snapshot['presence']! as List) {
       final record = raw as Map;
+      if (record['attendance_day_id'] case final String id) {
+        punches
+            .putIfAbsent(id, () => [])
+            .add(Map<String, Object?>.from(record));
+      }
       addAttendance('presence', {
         'owner_id': ownerId,
         'access_id': record['access_id'],
@@ -80,21 +104,62 @@ class SalesCsvExport {
           'locationName': record['location_name'],
           'checkedInAtUtc': record['checked_in_at'],
           'checkedOutAtUtc': record['checked_out_at'],
-          if (targetLocation is Map) 'targetLocation': targetLocation,
         }),
       });
     }
     for (final raw in snapshot['locationEvents']! as List) {
       final record = raw as Map;
       final event = record['event'] as Map;
+      final dayId = record['attendanceDayId'];
+      final timeline = timelines[dayId];
+      final capturedAt = DateTime.tryParse(
+        event['capturedAt']?.toString() ?? '',
+      );
+      final target =
+          AttendanceTimeline.matchingDeviceTarget(
+            event['targetLocation'],
+            event['locationId'],
+            capturedAt,
+          ) ??
+          AttendanceTimeline.matchingDeviceTarget(
+            targetLocation,
+            event['locationId'],
+            capturedAt,
+          );
+      DateTime? intervalStart;
+      DateTime? intervalEnd;
+      if (dayId is String && capturedAt != null) {
+        fixes.putIfAbsent(dayId, () => []).add((
+          id: event['eventId']! as String,
+          capturedAt: capturedAt,
+          event: {
+            ...Map<String, Object?>.from(event),
+            'targetLocation': target,
+          },
+          serverStatus: record['serverStatus'] as String?,
+        ));
+        final index = timeline?.slotIndex(capturedAt);
+        if (timeline != null && index != null) {
+          intervalStart = timeline.start.add(
+            Duration(minutes: index * timeline.minutes),
+          );
+          intervalEnd = intervalStart.add(Duration(minutes: timeline.minutes));
+          if (intervalEnd.isAfter(timeline.end)) intervalEnd = timeline.end;
+        }
+      }
       addAttendance('location_event', {
         'owner_id': ownerId,
         'access_id': event['accessId'],
         'event_id': event['eventId'],
         'attendance_day_id': record['attendanceDayId'],
+        'interval_start_utc': intervalStart?.toIso8601String(),
+        'interval_end_utc': intervalEnd?.toIso8601String(),
         'location_id': event['locationId'],
-        if (targetLocation is Map)
-          'presence_json': jsonEncode({'targetLocation': targetLocation}),
+        if (target != null || event['punchedAt'] != null)
+          'presence_json': jsonEncode({
+            if (target != null) 'targetLocation': target,
+            if (event['punchedAt'] != null) 'punchedAt': event['punchedAt'],
+          }),
         'captured_at_utc': event['capturedAt'],
         'latitude': event['latitude'],
         'longitude': event['longitude'],
@@ -108,13 +173,48 @@ class SalesCsvExport {
       });
     }
     for (final id in attendanceRows.keys.toList()..sort()) {
+      final timeline = timelines[id];
+      final samples = fixes[id] ?? [];
+      final intervals =
+          timeline?.intervals(samples, now) ?? <AttendanceInterval>[];
+      final verified = intervals.fold(
+        0,
+        (sum, slot) => sum + slot.creditedMinutes,
+      );
       rows.add(
         _record('attendance_day', {
           'owner_id': ownerId,
           'attendance_day_id': id,
           'work_date': id.substring(ownerId.length + 1),
+          if (timeline != null) ...{
+            'location_id': timeline.locationId,
+            'timezone': timeline.timezone,
+            'shift_start_utc': timeline.start.toIso8601String(),
+            'shift_end_utc': timeline.end.toIso8601String(),
+            'target_minutes': timeline.target,
+            'interval_minutes': timeline.minutes,
+            'verified_minutes': verified,
+            'presence_status': timeline.dailyStatus(
+              verified,
+              samples.isNotEmpty,
+              timeline.reportedMinutes(punches[id] ?? [], now),
+              now,
+            ),
+          },
         }),
       );
+      for (final slot in intervals) {
+        rows.add(
+          _record('interval', {
+            'owner_id': ownerId,
+            'attendance_day_id': id,
+            'interval_start_utc': slot.from.toIso8601String(),
+            'interval_end_utc': slot.to.toIso8601String(),
+            'presence_status': slot.status,
+            'credited_minutes': slot.creditedMinutes,
+          }),
+        );
+      }
       rows.addAll(attendanceRows[id]!);
     }
     rows.addAll(legacyRows);

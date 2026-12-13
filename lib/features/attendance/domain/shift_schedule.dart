@@ -10,6 +10,8 @@ class ShiftWindow {
 
 class ShiftSchedule {
   static bool _initialized = false;
+  static DateTime inZone(DateTime instant, String timezone) =>
+      tz.TZDateTime.from(instant, _zone(timezone));
   static tz.Location _zone(String name) {
     if (!_initialized) {
       data.initializeTimeZones();
@@ -78,5 +80,43 @@ class ShiftSchedule {
       profile,
       tz.TZDateTime.from(instant, _zone(profile.shiftTimezone)),
     );
+  }
+
+  static Duration regularTime({
+    required DateTime punchedIn,
+    required DateTime punchedOut,
+    required DateTime shiftStart,
+    required DateTime shiftEnd,
+    required String timezone,
+  }) {
+    final zone = _zone(timezone);
+    final start = tz.TZDateTime.from(shiftStart, zone);
+    final end = tz.TZDateTime.from(shiftEnd, zone);
+    final overnight = start.day != end.day;
+    var regular = Duration.zero;
+    for (var offset = 0; ; offset++) {
+      final from = tz.TZDateTime(
+        zone,
+        start.year,
+        start.month,
+        start.day + offset,
+        start.hour,
+        start.minute,
+      );
+      if (!from.isBefore(punchedOut)) break;
+      final to = tz.TZDateTime(
+        zone,
+        start.year,
+        start.month,
+        start.day + offset + (overnight ? 1 : 0),
+        end.hour,
+        end.minute,
+      );
+      final overlapStart = punchedIn.isAfter(from) ? punchedIn : from;
+      final overlapEnd = punchedOut.isBefore(to) ? punchedOut : to;
+      if (overlapEnd.isAfter(overlapStart))
+        regular += overlapEnd.difference(overlapStart);
+    }
+    return regular;
   }
 }

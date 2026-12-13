@@ -1,18 +1,21 @@
-import '../../attendance/domain/shift_schedule.dart';
 import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:intl/intl.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
+import '../../attendance/data/attendance_tracking_service.dart';
+import '../../attendance/domain/local_attendance_day.dart';
+import '../../attendance/domain/attendance_timeline.dart';
+import '../../attendance/domain/shift_schedule.dart';
 import '../../authentication/presentation/import_access_file_flow.dart';
 import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../../sales/data/offline_sales_queue.dart';
 import '../../sales/data/return_export_service.dart';
-import '../../sales/presentation/export_period_dialog.dart';
+import '../../sales/presentation/return_export_dialog.dart';
 import '../../sales/domain/promoter_models.dart';
+import 'presence_shift_table.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -25,16 +28,19 @@ class _ProfileScreenState extends State<ProfileScreen>
   late Future<Map<String, Object?>> _data;
   Timer? _refreshTimer;
   bool _busy = false;
+  bool _refreshingOnline = false;
   AttendanceSnapshot? _lastAttendance;
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _data = _load();
+    unawaited(_refreshOnline());
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-        setState(() => _data = _load(refreshRemote: false));
+        _reload();
+        unawaited(_refreshOnline(refreshProfile: false));
       }
     });
   }
@@ -42,7 +48,8 @@ class _ProfileScreenState extends State<ProfileScreen>
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed && mounted) {
-      setState(() => _data = _load(refreshRemote: false));
+      _reload();
+      unawaited(_refreshOnline());
     }
   }
 
@@ -53,9 +60,40 @@ class _ProfileScreenState extends State<ProfileScreen>
     super.dispose();
   }
 
-  Future<Map<String, Object?>> _load({bool refreshRemote = true}) async {
+  Future<void> _refreshOnline({bool refreshProfile = true}) async {
+    if (_refreshingOnline) return;
     final tokens = context.read<TokenStore>();
     final api = context.read<ApiClient>();
+    _refreshingOnline = true;
+    try {
+      if (await tokens.isOfflineSession() || await tokens.isBackendDisabled()) {
+        return;
+      }
+      final ownerId = await tokens.userId();
+      if (ownerId == null) return;
+      if (refreshProfile) {
+        try {
+          final profile = await api.getPromoterProfile();
+          await (await OfflineSalesQueue.open()).saveProfile(
+            ownerId,
+            profile.toJson(),
+          );
+          if (mounted) _reload();
+        } catch (_) {
+          // The local profile and saved fixes can still be read.
+        }
+      }
+      final attendance = await api.getAttendanceToday();
+      if (mounted) setState(() => _lastAttendance = attendance);
+    } catch (_) {
+      // Retain the most recent server result while offline.
+    } finally {
+      _refreshingOnline = false;
+    }
+  }
+
+  Future<Map<String, Object?>> _load() async {
+    final tokens = context.read<TokenStore>();
     final ownerId = await tokens.userId();
     if (ownerId == null)
       throw StateError('Import your administrator access file.');
@@ -64,27 +102,34 @@ class _ProfileScreenState extends State<ProfileScreen>
     final punchedAt = await tokens.punchedInAt();
     final punchedShiftEnd = await tokens.punchedInShiftEnd();
     final queue = await OfflineSalesQueue.open();
-    if (refreshRemote && !backendDisabled && !offlineSession) {
-      try {
-        final profile = await api.getPromoterProfile();
-        await queue.saveProfile(ownerId, profile.toJson());
-      } catch (_) {
-        // The locally cached profile remains available if the server is offline.
-      }
-    }
-    AttendanceSnapshot? attendance =
-        !backendDisabled && !offlineSession ? _lastAttendance : null;
-    if (!backendDisabled && !offlineSession) {
-      try {
-        attendance = await api.getAttendanceToday();
-        _lastAttendance = attendance;
-      } catch (_) {}
-    }
+    await queue.linkLegacyAttendance(ownerId);
+    final profile = await queue.localProfile(ownerId);
+    final localTarget = await queue.readSnapshot(ownerId, 'target_location');
+    final hasLocalTarget =
+        localTarget is Map &&
+        profile?['locationId'] != null &&
+        localTarget['locationId'] == profile?['locationId'] &&
+        PromoterProfile.validCoordinates(
+          (localTarget['latitude'] as num?)?.toDouble(),
+          (localTarget['longitude'] as num?)?.toDouble(),
+        );
     return {
       'ownerId': ownerId,
-      'profile': await queue.localProfile(ownerId),
+      'profile': profile,
       'locationEvents': await queue.locationEvents(ownerId),
-      'attendance': attendance,
+      'attendanceDays': await queue.attendanceDays(ownerId),
+      'punches': await queue.presence(ownerId),
+      'activePunchId': await tokens.punchedPresenceId(),
+      'punchExpiry': punchedShiftEnd,
+      'oneMinute':
+          await queue.readSnapshot(
+            ownerId,
+            AttendanceTrackingService.oneMinutePreference,
+          ) ==
+          true,
+      'trackingStatus': await AttendanceTrackingService.androidTrackingStatus(),
+      'hasLocalTarget': hasLocalTarget,
+      'localTarget': hasLocalTarget ? localTarget : null,
       'offlineMode': offlineSession || backendDisabled,
       'offlineSession': offlineSession,
       'punchedIn':
@@ -93,6 +138,29 @@ class _ProfileScreenState extends State<ProfileScreen>
           punchedAt.isBefore(DateTime.now().toUtc()) &&
           DateTime.now().toUtc().isBefore(punchedShiftEnd),
     };
+  }
+
+  void _reload() {
+    setState(() {
+      _data = _load();
+    });
+  }
+
+  Future<void> _setOneMinute(String ownerId, bool enabled, bool active) async {
+    final tracker = context.read<AttendanceTrackingService>();
+    await (await OfflineSalesQueue.open()).saveSnapshot(
+      ownerId,
+      AttendanceTrackingService.oneMinutePreference,
+      enabled,
+    );
+    if (mounted) _reload();
+    if (active) {
+      try {
+        await tracker.start();
+      } on Exception {
+        // The scheduled refresh retries the saved preference.
+      }
+    }
   }
 
   Future<void> _setOfflineMode(bool offline) async {
@@ -108,6 +176,7 @@ class _ProfileScreenState extends State<ProfileScreen>
         setState(() {
           _data = _load();
         });
+      if (!offline && mounted) unawaited(_refreshOnline());
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -121,29 +190,8 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  Future<void> _export(ExportDataType type) async {
-    try {
-      final label = type == ExportDataType.sales ? 'sales' : 'presence';
-      final period = await showExportPeriodDialog(context, exportLabel: label);
-      if (period == null) return;
-      final ownerId = await context.read<TokenStore>().userId();
-      if (ownerId != null) {
-        if (await ReturnExportService.download(ownerId, period, type) &&
-            mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('$label export saved to the selected location.'),
-            ),
-          );
-        }
-      }
-    } catch (error) {
-      if (mounted)
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not export: $error')));
-    }
-  }
+  Future<void> _export(ExportDataType type) =>
+      showReturnExport(context, context.read<TokenStore>().userId(), type);
 
   Future<void> _importAccessFile() async {
     if (_busy) return;
@@ -178,13 +226,15 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  Widget _profileCard(Map profile) {
+  Widget _profileCard(Map profile, Map? localTarget) {
     final hasCoordinates =
         profile['latitude'] is num && profile['longitude'] is num;
     final coordinates =
         hasCoordinates
             ? '${(profile['latitude'] as num).toStringAsFixed(6)}, ${(profile['longitude'] as num).toStringAsFixed(6)} · within ${((profile['geofenceRadiusMeters'] as num?)?.toDouble() ?? 10).toStringAsFixed(0)} m'
-            : 'Not set by administrator';
+            : localTarget == null
+            ? 'Not registered'
+            : '${(localTarget['latitude'] as num).toStringAsFixed(6)}, ${(localTarget['longitude'] as num).toStringAsFixed(6)} · registered on this phone';
     return LoackerCard(
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 5),
       child: Column(
@@ -337,12 +387,24 @@ class _ProfileScreenState extends State<ProfileScreen>
     ),
   );
 
-  String _time(Object? value) =>
-      value == null
-          ? 'Not checked out'
-          : DateFormat(
-            'dd MMM yyyy, hh:mm a',
-          ).format(DateTime.parse(value as String).toLocal());
+  String _recordingStatus(PromoterProfile? profile, Map<String, Object?> data) {
+    if (profile == null || !profile.hasLocationAndShift) {
+      return 'Ask your administrator to assign a kiosk and shift.';
+    }
+    if (data['punchedIn'] != true)
+      return 'Punch in on Sales to start GPS recording.';
+    return switch (data['trackingStatus']) {
+      'ACQUIRING' => 'Looking for a fresh GPS fix.',
+      'LOCATION_UNAVAILABLE' =>
+        'GPS fix unavailable. Turn on location and move to a spot with a clearer signal. The app will retry.',
+      'SAVE_FAILED' =>
+        'The last GPS fix could not be saved. The app will retry.',
+      'STOPPED' =>
+        'Background recording is stopped. Check precise location and background permission.',
+      _ => 'GPS recording is active.',
+    };
+  }
+
   @override
   Widget build(BuildContext context) => LoackerPage(
     title: 'Profile',
@@ -361,7 +423,8 @@ class _ProfileScreenState extends State<ProfileScreen>
         final profile = data['profile'] as Map? ?? const {};
         final locationEvents =
             data['locationEvents']! as List<QueuedLocationEvent>;
-        final attendance = data['attendance'] as AttendanceSnapshot?;
+        final attendance = data['offlineMode'] == true ? null : _lastAttendance;
+        final now = DateTime.now();
         final profileModel =
             profile.isNotEmpty
                 ? PromoterProfile.fromJson(Map<String, dynamic>.from(profile))
@@ -369,9 +432,19 @@ class _ProfileScreenState extends State<ProfileScreen>
         final window =
             profileModel == null
                 ? null
-                : ShiftSchedule.forWorkDate(profileModel, DateTime.now());
+                : ShiftSchedule.forWorkDate(profileModel, now);
+        final dayId =
+            profileModel == null
+                ? null
+                : LocalAttendanceDay.fromProfile(profileModel, now)['id'];
+        final interval =
+            data['oneMinute'] == true
+                ? 1
+                : profileModel?.presenceIntervalMinutes;
         final todayEvents = locationEvents
             .where((sample) {
+              if (sample.event['attendanceDayId'] != null)
+                return sample.event['attendanceDayId'] == dayId;
               final at = DateTime.tryParse(
                 sample.event['capturedAt']?.toString() ?? '',
               );
@@ -387,12 +460,13 @@ class _ProfileScreenState extends State<ProfileScreen>
               _data = _load();
             });
             await _data;
+            if (mounted) await _refreshOnline();
           },
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
             padding: loackerPagePadding,
             children: [
-              _profileCard(profile),
+              _profileCard(profile, data['localTarget'] as Map?),
               const SizedBox(height: 16),
               _connectionCard(data),
               const SizedBox(height: 14),
@@ -427,6 +501,12 @@ class _ProfileScreenState extends State<ProfileScreen>
                     'Presence & account',
                     style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
                   ),
+                  subtitle:
+                      profileModel == null
+                          ? null
+                          : Text(
+                            'GPS every $interval min · ${todayEvents.length} saved',
+                          ),
                   leading: const Icon(
                     Icons.badge_outlined,
                     color: loackerAccent,
@@ -436,15 +516,30 @@ class _ProfileScreenState extends State<ProfileScreen>
                   childrenPadding: const EdgeInsets.fromLTRB(14, 0, 14, 14),
                   children: [
                     Text(
-                      'GPS-verified presence',
+                      'Presence',
                       style: Theme.of(context).textTheme.titleLarge,
                     ),
-                    if (data['punchedIn']! as bool)
-                      const Padding(
-                        padding: EdgeInsets.only(top: 8),
-                        child: Text(
-                          'Location tracking is active for this shift.',
+                    const SizedBox(height: 8),
+                    Text(_recordingStatus(profileModel, data)),
+                    if (profileModel?.hasGeofence == false &&
+                        data['hasLocalTarget'] != true)
+                      const Text(
+                        'Ask your administrator to set the kiosk coordinates for server verification.',
+                      ),
+                    if (profileModel != null)
+                      SwitchListTile(
+                        contentPadding: EdgeInsets.zero,
+                        title: const Text('Record every minute'),
+                        subtitle: Text(
+                          'Assigned interval: ${profileModel.presenceIntervalMinutes} min',
                         ),
+                        value: data['oneMinute'] == true,
+                        onChanged:
+                            (enabled) => _setOneMinute(
+                              data['ownerId']! as String,
+                              enabled,
+                              data['punchedIn'] == true,
+                            ),
                       ),
                     const SizedBox(height: 12),
                     Card(
@@ -464,7 +559,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                                 'Verified time: ${attendance.verifiedSeconds ~/ 60} minutes',
                               ),
                               Text(
-                                'Current status: ${attendance.presenceStatus.replaceAll('_', ' ')}',
+                                'Current status: ${AttendanceTimeline.label(attendance.presenceStatus == 'LOCATION_UNCONFIGURED' && data['hasLocalTarget'] == true ? 'DEVICE_KIOSK_REPORTED' : attendance.presenceStatus)}',
                               ),
                             ] else
                               const Text(
@@ -481,36 +576,17 @@ class _ProfileScreenState extends State<ProfileScreen>
                       ),
                     ),
                     const SizedBox(height: 12),
-                    Text(
-                      'Recent location samples',
-                      style: Theme.of(context).textTheme.titleMedium,
+                    PresenceShiftTable(
+                      days:
+                          data['attendanceDays']! as List<Map<String, Object?>>,
+                      punches: data['punches']! as List<Map<String, Object?>>,
+                      samples: locationEvents,
+                      deviceTarget: data['localTarget'] as Map?,
+                      radius: profileModel?.geofenceRadiusMeters ?? 10,
+                      now: now,
+                      activePunchId: data['activePunchId'] as String?,
+                      punchExpiry: data['punchExpiry'] as DateTime?,
                     ),
-                    if (locationEvents.isEmpty)
-                      const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text('No location samples saved yet.'),
-                      ),
-                    ...locationEvents.take(10).map((sample) {
-                      final captured = sample.event['capturedAt']?.toString();
-                      final accuracy = sample.event['accuracyMeters'];
-                      final result = sample.serverStatus ?? sample.status;
-                      final distance = sample.event['distanceMeters'];
-                      return Card(
-                        child: ListTile(
-                          leading: const Icon(Icons.location_on_outlined),
-                          title: Text(
-                            captured == null
-                                ? 'Location sample'
-                                : _time(captured),
-                          ),
-                          subtitle: Text(
-                            '${sample.presenceStatus} · '
-                            '${distance is num ? '${distance.toStringAsFixed(0)} m from kiosk · ' : ''}'
-                            'Accuracy ${accuracy is num ? '${accuracy.toStringAsFixed(0)} m' : 'unknown'} · $result',
-                          ),
-                        ),
-                      );
-                    }),
                     const SizedBox(height: 14),
                     Wrap(
                       spacing: 8,
@@ -537,6 +613,12 @@ class _ProfileScreenState extends State<ProfileScreen>
                             size: 18,
                           ),
                           label: const Text('Export presence'),
+                        ),
+                        OutlinedButton.icon(
+                          onPressed:
+                              _busy ? null : () => _export(ExportDataType.all),
+                          icon: const Icon(Icons.archive_outlined, size: 18),
+                          label: const Text('Export all'),
                         ),
                         TextButton.icon(
                           onPressed:

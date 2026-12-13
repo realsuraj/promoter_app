@@ -129,7 +129,7 @@ class AuthRepositoryImpl implements AuthRepository {
 
   @override
   Future<void> signOut() async {
-    await attendance.stop();
+    await attendance.punchOut();
     final refresh = await tokens.refreshToken();
     if (!await tokens.isOfflineSession() && refresh != null) {
       try {

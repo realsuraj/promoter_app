@@ -37,12 +37,19 @@ class AttendanceLocationService : Service(), LocationListener {
     companion object {
         private const val CHANNEL = "attendance_background_v2"
         private const val NOTIFICATION_ID = 15015
-        private const val INTERVAL = 15 * 60 * 1000L
         private const val FIX_TIMEOUT = 60 * 1000L
         private const val PREFS = "attendance_tracking"
+        var trackingStatus: String = "STOPPED"
+            private set
+
+        private fun hasKioskCoordinates(config: JSONObject): Boolean =
+            config.optDouble("latitude") in -90.0..90.0 &&
+                config.optDouble("longitude") in -180.0..180.0 &&
+                config.optDouble("radius") in 1.0..10_000.0
 
         fun start(context: Context, config: JSONObject) {
-            require(config.getLong("until") > System.currentTimeMillis()) { "Shift has ended." }
+            require(config.getLong("until") > System.currentTimeMillis()) { "Punch-in session has ended." }
+            require(hasKioskCoordinates(config)) { "Register kiosk coordinates before punching in." }
             check(ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED) {
                 "Allow precise location before punching in."
             }
@@ -78,6 +85,7 @@ class AttendanceLocationService : Service(), LocationListener {
     private var config: JSONObject? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var acquiring = false
+    private var requestStartedNanos = 0L
     private var bestFix: Location? = null
     private var nextSampleElapsed = 0L
     private val uploadWorker = Executors.newSingleThreadExecutor()
@@ -91,11 +99,17 @@ class AttendanceLocationService : Service(), LocationListener {
                 stop(this@AttendanceLocationService)
                 return
             }
-            if (now >= settings.getLong("from") && !acquiring && SystemClock.elapsedRealtime() >= nextSampleElapsed) {
+            val from = settings.getLong("from")
+            if (now >= from && !acquiring && SystemClock.elapsedRealtime() >= nextSampleElapsed) {
                 requestFix()
             }
-            if (now >= settings.getLong("from")) uploadPending()
-            handler.postDelayed(this, minOf(30_000L, settings.getLong("until") - now))
+            if (now >= from) uploadPending()
+            val untilNextWork = when {
+                now < from -> from - now
+                acquiring -> 30_000L
+                else -> (nextSampleElapsed - SystemClock.elapsedRealtime()).coerceAtLeast(1L)
+            }
+            handler.postDelayed(this, minOf(30_000L, settings.getLong("until") - now, untilNextWork))
         }
     }
     private val fixTimeout = Runnable {
@@ -105,6 +119,7 @@ class AttendanceLocationService : Service(), LocationListener {
         } else {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
+            trackingStatus = "LOCATION_UNAVAILABLE"
             showNotification("Location unavailable. Retrying; check GPS and location access.")
         }
     }
@@ -122,15 +137,21 @@ class AttendanceLocationService : Service(), LocationListener {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("config", null)
         val next = saved?.let { JSONObject(it) }
-        if (next == null || System.currentTimeMillis() >= next.getLong("until")) {
+        if (next == null || !hasKioskCoordinates(next) || System.currentTimeMillis() >= next.getLong("until")) {
             stop(this)
             return START_NOT_STICKY
         }
         val previous = config
         val sameSession = previous?.optString("ownerId") == next.getString("ownerId") &&
             previous.optString("punchedAt") == next.getString("punchedAt")
+        val scheduleChanged = previous == null || previous.getLong("from") != next.getLong("from") ||
+            intervalMillis(previous) != intervalMillis(next)
         config = next
-        val notification = notification("App is running in background. Location is saved every 15 minutes.")
+        val minutes = intervalMillis(next) / 60_000L
+        val notification = notification(
+            if (System.currentTimeMillis() < next.getLong("from")) "Waiting for the punch-in session to start."
+            else "GPS recording every $minutes min while punched in."
+        )
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
@@ -141,9 +162,10 @@ class AttendanceLocationService : Service(), LocationListener {
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:attendance").apply {
                 acquire((next.getLong("until") - System.currentTimeMillis()).coerceAtLeast(1))
             }
-        if (!sameSession) {
+        if (!sameSession || scheduleChanged) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + remainingInterval(next)
+            trackingStatus = if (System.currentTimeMillis() < next.getLong("from")) "WAITING_FOR_SHIFT" else "WAITING_FOR_SAMPLE"
         }
         handler.removeCallbacks(tick)
         handler.post(tick)
@@ -153,11 +175,12 @@ class AttendanceLocationService : Service(), LocationListener {
     private fun remainingInterval(settings: JSONObject): Long = try {
         SQLiteDatabase.openDatabase(settings.getString("databasePath"), null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.rawQuery(
-                "SELECT captured_at FROM queued_location_events WHERE owner_id = ? AND captured_at >= ? ORDER BY captured_at DESC LIMIT 1",
-                arrayOf(settings.getString("ownerId"), settings.getString("punchedAt"))
+                "SELECT captured_at FROM queued_location_events WHERE owner_id = ? AND julianday(captured_at) >= julianday(?) ORDER BY julianday(captured_at) DESC LIMIT 1",
+                arrayOf(settings.getString("ownerId"), Instant.ofEpochMilli(settings.getLong("from")).toString())
             ).use { cursor ->
                 if (cursor.moveToFirst()) {
-                    (nextBoundary(settings, Instant.parse(cursor.getString(0)).toEpochMilli()) - System.currentTimeMillis()).coerceIn(0, INTERVAL)
+                    (nextBoundary(settings, Instant.parse(cursor.getString(0)).toEpochMilli()) - System.currentTimeMillis())
+                        .coerceIn(0, intervalMillis(settings))
                 } else 0L
             }
         }
@@ -169,10 +192,12 @@ class AttendanceLocationService : Service(), LocationListener {
     @Suppress("MissingPermission")
     private fun requestFix() {
         acquiring = true
+        requestStartedNanos = SystemClock.elapsedRealtimeNanos()
+        trackingStatus = "ACQUIRING"
         bestFix = null
         handler.postDelayed(fixTimeout, FIX_TIMEOUT)
         var requested = false
-        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
+        for (provider in listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER, LocationManager.NETWORK_PROVIDER)) {
             try {
                 if (locations.isProviderEnabled(provider)) {
                     locations.requestLocationUpdates(provider, 1000L, 0f, this, Looper.getMainLooper())
@@ -197,14 +222,16 @@ class AttendanceLocationService : Service(), LocationListener {
             return
         }
         // Never create a new row from a stale cached fix or invent missed samples.
-        val age = SystemClock.elapsedRealtimeNanos() - location.elapsedRealtimeNanos
-        if (age < 0 || age > 2 * 60 * 1_000_000_000L || !location.hasAccuracy() ||
+        val capturedElapsed = location.elapsedRealtimeNanos
+        if (capturedElapsed < requestStartedNanos || capturedElapsed > SystemClock.elapsedRealtimeNanos() ||
+            !location.hasAccuracy() ||
             location.accuracy <= 0 || location.accuracy > 10000 ||
             location.time < settings.getLong("from") || location.time >= settings.getLong("until") ||
             location.time > now + 5 * 60_000L) return
         if (bestFix == null || location.accuracy < bestFix!!.accuracy) bestFix = Location(location)
         // Give GPS a chance to replace a coarse network fix before saving it.
-        if (location.accuracy <= settings.getDouble("radius")) persistFix(location)
+        if (settings.isNull("latitude") || settings.isNull("longitude") ||
+            location.accuracy <= settings.getDouble("radius")) persistFix(location)
     }
 
     private fun persistFix(location: Location) {
@@ -218,10 +245,12 @@ class AttendanceLocationService : Service(), LocationListener {
             nextSampleElapsed = SystemClock.elapsedRealtime() +
                 (nextBoundary(settings, location.time) - System.currentTimeMillis()).coerceAtLeast(0)
             finishFix()
+            trackingStatus = "SAVED"
             uploadPending()
         } catch (error: Exception) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
+            trackingStatus = "SAVE_FAILED"
             Log.e("AttendanceTracking", "Could not save GPS sample to SQLite", error)
             showNotification("App is running in background. Could not save location; retrying.")
         }
@@ -229,8 +258,15 @@ class AttendanceLocationService : Service(), LocationListener {
 
     private fun nextBoundary(settings: JSONObject, capturedAt: Long): Long {
         val start = settings.getLong("from")
-        return start + ((capturedAt - start).coerceAtLeast(0) / INTERVAL + 1) * INTERVAL
+        val interval = intervalMillis(settings)
+        return start + ((capturedAt - start).coerceAtLeast(0) / interval + 1) * interval
     }
+
+    private fun intervalMillis(settings: JSONObject): Long =
+        when (val minutes = settings.optInt("presenceIntervalMinutes", 15)) {
+            1, 5, 10, 15, 30 -> minutes * 60_000L
+            else -> 15 * 60_000L
+        }
 
     private fun uploadPending() {
         val settings = config ?: return
@@ -251,9 +287,16 @@ class AttendanceLocationService : Service(), LocationListener {
     }
 
     private fun saveLocation(settings: JSONObject, location: Location) {
-        val distances = FloatArray(1)
-        Location.distanceBetween(location.latitude, location.longitude, settings.getDouble("latitude"), settings.getDouble("longitude"), distances)
-        val presence = if (distances[0] <= settings.getDouble("radius")) "IN" else "OUT"
+        val distance = if (settings.isNull("latitude") || settings.isNull("longitude")) null else {
+            val distances = FloatArray(1)
+            Location.distanceBetween(location.latitude, location.longitude, settings.getDouble("latitude"), settings.getDouble("longitude"), distances)
+            distances[0].toDouble()
+        }
+        val presence = when {
+            distance == null -> "UNKNOWN"
+            distance <= settings.getDouble("radius") -> "IN"
+            else -> "OUT"
+        }
         val capturedAt = Instant.ofEpochMilli(location.time).toString()
         val deviceId = settings.getString("deviceId")
         SQLiteDatabase.openDatabase(settings.getString("databasePath"), null, SQLiteDatabase.OPEN_READWRITE).use { db ->
@@ -268,6 +311,7 @@ class AttendanceLocationService : Service(), LocationListener {
                         for (name in listOf("id","promoter_id","work_date","location_id","location_name","timezone","shift_start","shift_end"))
                             if (!attendanceDay.isNull(name)) put(name, attendanceDay.getString(name))
                         put("target_minutes", attendanceDay.getInt("target_minutes"))
+                        put("presence_interval_minutes", attendanceDay.optInt("presence_interval_minutes", 15))
                     }, SQLiteDatabase.CONFLICT_IGNORE)
                 }
                 val sequence = db.rawQuery("SELECT last_sequence FROM location_sequence WHERE device_id = ?", arrayOf(deviceId)).use {
@@ -288,15 +332,21 @@ class AttendanceLocationService : Service(), LocationListener {
                     put("longitude", location.longitude)
                     put("accuracyMeters", location.accuracy.toDouble())
                     put("capturedAt", capturedAt)
-                    put("source", if (location.provider == LocationManager.GPS_PROVIDER) "GPS" else "NETWORK")
+                    put("punchedAt", settings.getString("punchedAt"))
+                    put("source", when (location.provider) {
+                        LocationManager.GPS_PROVIDER -> "GPS"
+                        LocationManager.FUSED_PROVIDER -> "FUSED"
+                        else -> "NETWORK"
+                    })
                     put("mockLocation", if (Build.VERSION.SDK_INT >= 31) location.isMock else location.isFromMockProvider)
                     put("deviceId", deviceId)
                     put("sequence", sequence)
                     put("accessId", settings.opt("accessId") ?: JSONObject.NULL)
                     put("presenceId", settings.opt("presenceId") ?: JSONObject.NULL)
                     put("presenceStatus", presence)
-                    put("distanceMeters", distances[0].toDouble())
+                    put("distanceMeters", distance ?: JSONObject.NULL)
                     put("locationId", settings.getString("locationId"))
+                    settings.optJSONObject("targetLocation")?.let { put("targetLocation", it) }
                 }
                 db.insertOrThrow("queued_location_events", null, ContentValues().apply {
                     put("event_id", id)
@@ -312,7 +362,8 @@ class AttendanceLocationService : Service(), LocationListener {
                 db.endTransaction()
             }
         }
-        showNotification("App is running in background · $presence · ${distances[0].toInt()} m from kiosk. Saved locally.")
+        showNotification(if (distance == null) "GPS sample saved locally. Kiosk coordinates are missing."
+            else "GPS sample saved locally · $presence · ${distance.toInt()} m from kiosk.")
     }
 
     private fun finishFix() {
@@ -347,6 +398,7 @@ class AttendanceLocationService : Service(), LocationListener {
         uploadWorker.shutdownNow()
         wakeLock?.let { if (it.isHeld) it.release() }
         stopForeground(STOP_FOREGROUND_REMOVE)
+        trackingStatus = "STOPPED"
         super.onDestroy()
     }
 

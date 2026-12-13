@@ -283,15 +283,21 @@ void main() {
       );
       final rows =
           csv.skip(1).map((row) => Map.fromIterables(csv.first, row)).toList();
-      expect(rows.map((row) => row['record_type']), [
-        'attendance_day',
-        'location_event',
-        'location_event',
+      expect(rows.first['record_type'], 'attendance_day');
+      expect(rows.first['interval_minutes'], '15');
+      final intervals = rows.where((row) => row['record_type'] == 'interval');
+      expect(intervals, hasLength(32));
+      expect(intervals.first['interval_start_utc'], '2026-12-12T09:00:00.000Z');
+      expect(intervals.last['interval_end_utc'], '2026-12-12T17:00:00.000Z');
+      final fixes = rows.where((row) => row['record_type'] == 'location_event');
+      expect(fixes.map((row) => row['interval_start_utc']), [
+        '2026-12-12T09:00:00.000Z',
+        '2026-12-12T09:15:00.000Z',
       ]);
       expect(rows.map((row) => row['attendance_day_id']).toSet(), {
         'owner/2026-12-12',
       });
-      expect(rows.skip(1).map((row) => row['presence_status']), ['IN', 'OUT']);
+      expect(fixes.map((row) => row['presence_status']), ['IN', 'OUT']);
       expect(rows.last['distance_meters'], '150.0');
     } finally {
       await queue.close();

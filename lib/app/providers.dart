@@ -37,7 +37,7 @@ class AppDependencies {
   final ProductsRevisionCubit productsRevision;
 
   void dispose() {
-    attendanceTrackingService.stop();
+    unawaited(attendanceTrackingService.stop(stopNative: false));
     unawaited(productsRevision.close());
     unawaited(
       offlineQueue.then((queue) => queue.close()).catchError((Object _) {}),

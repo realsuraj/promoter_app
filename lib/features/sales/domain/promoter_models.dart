@@ -20,6 +20,7 @@ class PromoterProfile {
     required this.trackingAuthorized,
     required this.serverTime,
     required this.trackingAuthorizedUntil,
+    this.presenceIntervalMinutes = 15,
     this.locationUploadToken,
   });
 
@@ -43,10 +44,26 @@ class PromoterProfile {
   final bool trackingAuthorized;
   final DateTime serverTime;
   final DateTime? trackingAuthorizedUntil;
+  final int presenceIntervalMinutes;
   final String? locationUploadToken;
 
-  bool get hasLocationAndShift => locationId != null && shiftId != null;
-  bool get hasGeofence => latitude != null && longitude != null;
+  bool get hasLocationAndShift =>
+      locationId?.trim().isNotEmpty == true &&
+      shiftId?.trim().isNotEmpty == true;
+
+  static bool validCoordinates(double? latitude, double? longitude) =>
+      latitude != null &&
+      longitude != null &&
+      latitude.isFinite &&
+      longitude.isFinite &&
+      latitude.abs() <= 90 &&
+      longitude.abs() <= 180;
+
+  bool get hasGeofence =>
+      validCoordinates(latitude, longitude) &&
+      geofenceRadiusMeters.isFinite &&
+      geofenceRadiusMeters >= 1 &&
+      geofenceRadiusMeters <= 10000;
 
   Map<String, dynamic> toJson() => {
     'id': id,
@@ -69,6 +86,7 @@ class PromoterProfile {
     'trackingAuthorized': trackingAuthorized,
     'serverTime': serverTime.toIso8601String(),
     'trackingAuthorizedUntil': trackingAuthorizedUntil?.toIso8601String(),
+    'presenceIntervalMinutes': presenceIntervalMinutes,
   };
 
   factory PromoterProfile.fromJson(Map<String, dynamic> json) =>
@@ -97,6 +115,10 @@ class PromoterProfile {
             DateTime.now().toUtc(),
         trackingAuthorizedUntil:
             _date(json['trackingAuthorizedUntil'])?.toUtc(),
+        presenceIntervalMinutes:
+            const [1, 5, 10, 15, 30].contains(json['presenceIntervalMinutes'])
+                ? (json['presenceIntervalMinutes'] as num).toInt()
+                : 15,
         locationUploadToken: json['locationUploadToken'] as String?,
       );
 }

@@ -191,8 +191,12 @@ void main() {
       expect(csvRows.first, SalesCsvExport.columns);
       expect(csvRows.map((row) => row.first).toSet(), {
         'record_type',
+        'attendance_day',
+        'interval',
         'presence',
       });
+      final dayColumn = csvRows.first.indexOf('attendance_day_id');
+      expect(csvRows.skip(1).map((row) => row[dayColumn]).toSet(), hasLength(1));
       expect(csv, isNot(contains('Test Candidate')));
       expect(csv, isNot(contains('sellingPrice')));
     },

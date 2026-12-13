@@ -46,6 +46,7 @@ class MainActivity : FlutterFragmentActivity() {
                             AttendanceLocationService.stop(this)
                             result.success(null)
                         }
+                        "status" -> result.success(AttendanceLocationService.trackingStatus)
                         else -> result.notImplemented()
                     }
                 } catch (error: Exception) {

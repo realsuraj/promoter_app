@@ -6,7 +6,6 @@ import 'package:dio/dio.dart';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:flutter/services.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
@@ -19,11 +18,12 @@ import '../../../core/widgets/loacker_brand.dart';
 import '../../../core/widgets/loacker_dashboard.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
+import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
 import '../data/sales_orders.dart';
-import 'export_period_dialog.dart';
+import 'return_export_dialog.dart';
 import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../domain/models.dart';
 import '../domain/promoter_models.dart';
@@ -140,7 +140,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   void _onProductsRevision() {
-    if (mounted) setState(() => _products = _loadLocalProducts());
+    if (mounted)
+      setState(() {
+        _products = _loadLocalProducts();
+      });
   }
 
   Future<void> _initializeScreen() async {
@@ -191,9 +194,17 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     if (_punchBusy || _isPunchedIn) return;
     setState(() => _punchBusy = true);
     try {
+      final attendance = context.read<AttendanceTrackingService>();
+      await attendance.checkPunchInKiosk();
+      if (!mounted) return;
       if (!await ensureAttendanceLocationAccess(context) || !mounted) return;
-      await context.read<AttendanceTrackingService>().punchIn();
+      await attendance.punchIn();
       await _loadPunchState();
+    } on MissingKioskCoordinates catch (error) {
+      if (mounted) {
+        await promptForKioskCoordinates(context, error.profile);
+        if (mounted) setState(() => _profile = _loadLocalProfile());
+      }
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -332,7 +343,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     await _syncQueuedSales();
     if (!mounted) return;
-    setState(() => _summary = _loadLocalSummary());
+    setState(() {
+      _summary = _loadLocalSummary();
+    });
     final pending =
         _queuedSales
             .where((sale) => sale.status == 'PENDING' && sale.syncEligible)
@@ -355,31 +368,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
   }
 
-  Future<void> _exportLocalData(ExportDataType type) async {
-    try {
-      final label = type == ExportDataType.sales ? 'sales' : 'presence';
-      final period = await showExportPeriodDialog(context, exportLabel: label);
-      if (period == null) return;
-      final ownerId = await _ownerId;
-      if (ownerId == null) {
-        throw StateError('No local account is selected.');
-      }
-      final saved = await ReturnExportService.download(ownerId, period, type);
-      if (saved && mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('$label export saved to the selected location.'),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not export ${type.name}: $error')),
-        );
-      }
-    }
-  }
+  Future<void> _exportLocalData(ExportDataType type) =>
+      showReturnExport(context, _ownerId, type);
 
   List<Map<String, Object>> _serverItems(List<Map<String, Object>> items) =>
       items
@@ -497,7 +487,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   Future<void> _refreshAndSync() async {
     await Future.wait([_refresh(), _syncQueuedSales()]);
-    if (mounted) setState(() => _summary = _loadLocalSummary());
+    if (mounted)
+      setState(() {
+        _summary = _loadLocalSummary();
+      });
   }
 
   Future<PromoterProfile> _loadProfile() async {
@@ -594,6 +587,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 _showSalesDetails(_orders.watch(_ownerId, limit: 5));
               case 'presence':
                 _exportLocalData(ExportDataType.presence);
+              case 'export-all':
+                _exportLocalData(ExportDataType.all);
               case 'logout':
                 context.read<AuthCubit>().logout();
             }
@@ -608,6 +603,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                   value: 'presence',
                   child: Text('Export presence'),
                 ),
+                PopupMenuItem(value: 'export-all', child: Text('Export all')),
                 PopupMenuItem(value: 'logout', child: Text('Sign out')),
               ],
         ),
@@ -665,51 +661,26 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       const SizedBox(height: 16),
       LoackerCard(
         key: const ValueKey('home-exports'),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final buttons = [
-              OutlinedButton.icon(
-                onPressed: () => _exportLocalData(ExportDataType.sales),
-                icon: const Icon(Icons.point_of_sale_outlined, size: 20),
-                label: const Text('Export sales'),
-              ),
-              OutlinedButton.icon(
-                onPressed: () => _exportLocalData(ExportDataType.presence),
-                icon: const Icon(Icons.location_on_outlined, size: 20),
-                label: const Text('Export presence'),
-              ),
-            ];
-            return OutlinedButtonTheme(
-              data: OutlinedButtonThemeData(
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: loackerAccent,
-                  side: const BorderSide(color: loackerAccent),
-                  minimumSize: const Size(0, 48),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 12,
-                    vertical: 12,
-                  ),
-                ),
-              ),
-              child:
-                  bounds.maxWidth >= 380
-                      ? Row(
-                        children: [
-                          Expanded(child: buttons[0]),
-                          const SizedBox(width: 12),
-                          Expanded(child: buttons[1]),
-                        ],
-                      )
-                      : Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          buttons[0],
-                          const SizedBox(height: 10),
-                          buttons[1],
-                        ],
-                      ),
-            );
-          },
+        child: Wrap(
+          spacing: 10,
+          runSpacing: 10,
+          children: [
+            OutlinedButton.icon(
+              onPressed: () => _exportLocalData(ExportDataType.sales),
+              icon: const Icon(Icons.point_of_sale_outlined, size: 20),
+              label: const Text('Export sales'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _exportLocalData(ExportDataType.presence),
+              icon: const Icon(Icons.location_on_outlined, size: 20),
+              label: const Text('Export presence'),
+            ),
+            OutlinedButton.icon(
+              onPressed: () => _exportLocalData(ExportDataType.all),
+              icon: const Icon(Icons.archive_outlined, size: 20),
+              label: const Text('Export all'),
+            ),
+          ],
         ),
       ),
     ],
@@ -845,6 +816,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                             Icons.location_on_outlined,
                                           ),
                                           label: const Text('Export presence'),
+                                        ),
+                                        OutlinedButton.icon(
+                                          onPressed:
+                                              () => _exportLocalData(
+                                                ExportDataType.all,
+                                              ),
+                                          icon: const Icon(
+                                            Icons.archive_outlined,
+                                          ),
+                                          label: const Text('Export all'),
                                         ),
                                       ],
                                     ),
@@ -1071,19 +1052,21 @@ class _LocationHeaderState extends State<_LocationHeader> {
   Future<void> _loadTargetLocation() async {
     try {
       final tokens = context.read<TokenStore>();
-      final profile = await widget.profile;
+      final profileFuture = widget.profile;
+      final profile = await profileFuture;
       final ownerId = await tokens.userId();
       if (ownerId == null) return;
       final target = await (await OfflineSalesQueue.open()).readSnapshot(
         ownerId,
         'target_location',
       );
-      if (!mounted ||
-          target is! Map ||
-          target['locationId'] != profile.locationId) {
-        return;
-      }
-      setState(() => _targetLocation = Map<String, dynamic>.from(target));
+      if (!mounted || profileFuture != widget.profile) return;
+      setState(() {
+        _targetLocation =
+            target is Map && target['locationId'] == profile.locationId
+                ? Map<String, dynamic>.from(target)
+                : null;
+      });
     } catch (_) {}
   }
 
@@ -1093,6 +1076,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
     if (oldWidget.profile != widget.profile) {
       _currentPosition = null;
       _loadCurrentPositionFor(widget.profile);
+      unawaited(_loadTargetLocation());
     }
   }
 
@@ -1103,7 +1087,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
               profileFuture == widget.profile &&
               profile.trackingAuthorized &&
               profile.hasLocationAndShift) {
-            setState(() => _currentPosition = _readCurrentPosition());
+            setState(() {
+              _currentPosition = _readCurrentPosition();
+            });
           }
         })
         .catchError((_) {});
@@ -1127,250 +1113,17 @@ class _LocationHeaderState extends State<_LocationHeader> {
   }
 
   Future<void> _findKioskCoordinates(PromoterProfile profile) async {
-    final locationName = profile.locationName ?? 'Kiosk';
     if (_findingCoordinates) return;
     setState(() => _findingCoordinates = true);
     try {
-      if (!await Geolocator.isLocationServiceEnabled()) {
-        await Geolocator.openLocationSettings();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text('Turn on location services, then try again.'),
-            ),
-          );
-        }
-        return;
-      }
-      var permission = await Geolocator.checkPermission();
-      if (permission == LocationPermission.denied) {
-        if (!mounted || !await showLocationPermissionHint(context)) return;
-        permission = await Geolocator.requestPermission();
-      }
-      if (permission == LocationPermission.deniedForever ||
-          permission == LocationPermission.denied) {
-        await Geolocator.openAppSettings();
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-              content: Text(
-                'Allow location access in app settings, then try again.',
-              ),
-            ),
-          );
-        }
-        return;
-      }
-      final cachedPosition = await Geolocator.getLastKnownPosition();
-      Position position;
-      var usedLastKnown = false;
-      if (cachedPosition != null &&
-          _isRecentPosition(cachedPosition, const Duration(minutes: 2))) {
-        position = cachedPosition;
-        usedLastKnown = true;
-      } else {
-        try {
-          position = await Geolocator.getCurrentPosition(
-            locationSettings: const LocationSettings(
-              accuracy: LocationAccuracy.high,
-              timeLimit: Duration(seconds: 10),
-            ),
-          );
-        } on TimeoutException {
-          final fallback =
-              cachedPosition ?? await Geolocator.getLastKnownPosition();
-          if (fallback == null ||
-              !_isRecentPosition(fallback, const Duration(minutes: 5))) {
-            throw TimeoutException('No recent GPS fix is available.');
-          }
-          position = fallback;
-          usedLastKnown = true;
-        }
-      }
-      if (!mounted) return;
-      if (position.accuracy > 100) {
-        throw StateError(
-          'GPS accuracy is too low to set kiosk coordinates. Try again outdoors.',
-        );
-      }
-      final latitude = position.latitude.toStringAsFixed(6);
-      final longitude = position.longitude.toStringAsFixed(6);
-      await showDialog<void>(
-        context: context,
-        builder:
-            (dialogContext) => AlertDialog(
-              title: Text('$locationName coordinates'),
-              content: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    usedLastKnown
-                        ? 'Using a recent saved GPS fix. Stand at the kiosk and refresh if you need a newer reading.'
-                        : profile.hasGeofence
-                        ? 'Coordinates at your current location.'
-                        : 'Stand at the kiosk. You can save this as the target location for this device.',
-                  ),
-                  const SizedBox(height: 16),
-                  SelectableText('Latitude: $latitude'),
-                  const SizedBox(height: 8),
-                  SelectableText('Longitude: $longitude'),
-                  const SizedBox(height: 8),
-                  Text(
-                    'GPS accuracy: ${position.accuracy.toStringAsFixed(1)} m',
-                  ),
-                ],
-              ),
-              actions: [
-                TextButton(
-                  onPressed: () => Navigator.of(dialogContext).pop(),
-                  child: const Text('Close'),
-                ),
-                FilledButton.icon(
-                  onPressed: () async {
-                    await Clipboard.setData(
-                      ClipboardData(text: '$latitude, $longitude'),
-                    );
-                    if (dialogContext.mounted) {
-                      Navigator.of(dialogContext).pop();
-                    }
-                    if (mounted) {
-                      ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Coordinates copied to clipboard.'),
-                        ),
-                      );
-                    }
-                  },
-                  icon: const Icon(Icons.copy),
-                  label: const Text('Copy coordinates'),
-                ),
-                if (!profile.hasGeofence)
-                  FilledButton.icon(
-                    onPressed: () async {
-                      if (profile.locationId == null) {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Ask your administrator to assign a kiosk before setting its location.',
-                            ),
-                          ),
-                        );
-                        return;
-                      }
-                      try {
-                        final tokens = context.read<TokenStore>();
-                        final ownerId = await tokens.userId();
-                        if (ownerId == null) {
-                          throw StateError('Sign in before setting the kiosk.');
-                        }
-                        final queue = await OfflineSalesQueue.open();
-                        final targetLocation = <String, Object?>{
-                          'locationId': profile.locationId,
-                          'locationName': locationName,
-                          'latitude': position.latitude,
-                          'longitude': position.longitude,
-                          'accuracyMeters': position.accuracy,
-                          'capturedAtUtc':
-                              position.timestamp.toUtc().toIso8601String(),
-                          'allowedDistanceMeters': profile.geofenceRadiusMeters,
-                          'accessId': await tokens.importedAccessId(),
-                          'source': 'PROMOTER_DEVICE_GPS',
-                        };
-                        await queue.saveSnapshot(
-                          ownerId,
-                          'target_location',
-                          targetLocation,
-                        );
-                        if (mounted) {
-                          setState(
-                            () =>
-                                _targetLocation = Map<String, dynamic>.from(
-                                  targetLocation,
-                                ),
-                          );
-                        }
-                        if (dialogContext.mounted) {
-                          Navigator.of(dialogContext).pop();
-                        }
-                        if (mounted) {
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            const SnackBar(
-                              content: Text(
-                                'Kiosk target location saved on this device. You can now punch in.',
-                              ),
-                            ),
-                          );
-                        }
-                      } catch (error) {
-                        if (dialogContext.mounted) {
-                          ScaffoldMessenger.of(dialogContext).showSnackBar(
-                            SnackBar(content: Text(error.toString())),
-                          );
-                        }
-                      }
-                    },
-                    icon: const Icon(Icons.my_location),
-                    label: const Text('Set kiosk location'),
-                  ),
-              ],
-            ),
-      );
-    } on TimeoutException {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: const Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Padding(
-                  padding: EdgeInsets.only(top: 2),
-                  child: Icon(
-                    Icons.location_off_outlined,
-                    color: loackerAccent,
-                    size: 22,
-                  ),
-                ),
-                SizedBox(width: 10),
-                Expanded(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Location unavailable',
-                        style: TextStyle(fontWeight: FontWeight.w700),
-                      ),
-                      SizedBox(height: 4),
-                      Text(
-                        'GPS did not return a recent fix. Turn on location and try again near the kiosk.',
-                      ),
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            action: SnackBarAction(
-              label: 'Retry',
-              onPressed: () => unawaited(_findKioskCoordinates(profile)),
-            ),
-          ),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not get kiosk coordinates: $error')),
-        );
+      final target = await showKioskCoordinates(context, profile);
+      if (target != null && mounted) {
+        setState(() => _targetLocation = Map<String, dynamic>.from(target));
       }
     } finally {
       if (mounted) setState(() => _findingCoordinates = false);
     }
   }
-
-  bool _isRecentPosition(Position position, Duration maxAge) =>
-      DateTime.now().difference(position.timestamp).abs() <= maxAge &&
-      position.accuracy <= 100;
 
   @override
   Widget build(BuildContext context) => FutureBuilder<PromoterProfile>(
@@ -1498,7 +1251,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
     if (!profile.trackingAuthorized || !profile.hasLocationAndShift) {
       return LoackerLocationStatus(
         compact: widget.compact,
-        label: 'Available during your assigned shift',
+        label: 'Time outside this shift is recorded as OT',
       );
     }
     if (_currentPosition == null) {

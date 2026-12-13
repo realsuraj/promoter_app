@@ -20,6 +20,7 @@ class LocalAttendanceDay {
       'shift_start': window.start.toUtc().toIso8601String(),
       'shift_end': window.end.toUtc().toIso8601String(),
       'target_minutes': profile.expectedMinutes ?? 480,
+      'presence_interval_minutes': profile.presenceIntervalMinutes,
     };
   }
 }

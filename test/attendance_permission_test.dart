@@ -7,7 +7,9 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
+import 'package:promoter_kiosk/features/attendance/presentation/kiosk_coordinates_dialog.dart';
 import 'package:promoter_kiosk/features/attendance/presentation/location_setup_screen.dart';
+import 'package:promoter_kiosk/features/sales/domain/promoter_models.dart';
 
 class _Tokens extends TokenStore {
   _Tokens() : super(const FlutterSecureStorage());
@@ -119,6 +121,41 @@ void main() {
     binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
     await tester.pumpAndSettle();
   }
+
+  testWidgets(
+    'missing coordinates offers registration and can be cancelled before requesting GPS',
+    (tester) async {
+      final profile = PromoterProfile.fromJson({
+        'id': 'promoter',
+        'locationId': 'site',
+        'locationName': 'Test kiosk',
+        'shiftId': 'assigned',
+      });
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder:
+                (context) => Scaffold(
+                  body: FilledButton(
+                    onPressed:
+                        () => promptForKioskCoordinates(context, profile),
+                    child: const Text('Punch In'),
+                  ),
+                ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Punch In'));
+      await tester.pumpAndSettle();
+      expect(find.text('Register kiosk coordinates'), findsOneWidget);
+      expect(find.textContaining('Test kiosk'), findsOneWidget);
+      expect(location.requests, 0);
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.byType(AlertDialog), findsNothing);
+      expect(location.requests, 0);
+    },
+  );
 
   testWidgets('first punch requests access and continues after grant', (
     tester,
