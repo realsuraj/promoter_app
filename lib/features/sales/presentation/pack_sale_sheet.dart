@@ -6,6 +6,12 @@ import '../../../core/widgets/loacker_page.dart';
 import '../domain/models.dart';
 import '../domain/pack_sale.dart';
 
+String _packStockLabel(int available) => switch (available) {
+  <= 0 => 'Out of stock',
+  1 => '1 pack available',
+  _ => '$available packs available',
+};
+
 class PackSaleSheet extends StatefulWidget {
   const PackSaleSheet({
     super.key,
@@ -146,10 +152,7 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                     itemBuilder: (context, index) {
                       final parent = parents[index];
                       final item = _items[parent.id];
-                      final stock =
-                          parent.availableQuantity <= 0
-                              ? 'Out of stock'
-                              : '${parent.availableQuantity} packs available';
+                      final stock = _packStockLabel(parent.availableQuantity);
                       final quantity =
                           item == null
                               ? stock
@@ -236,6 +239,9 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
       _quantities.values.fold(0, (sum, quantity) => sum + quantity);
   int get _required => widget.parent.totalQuantity * _packs;
 
+  int _availableStock(Product child) =>
+      child.availableQuantity - (widget.reserved[child.id] ?? 0);
+
   Future<void> _unavailable(Product product, VoidCallback clear) async {
     final reset = await showDialog<bool>(
       context: context,
@@ -262,8 +268,7 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
   }
 
   void _setChild(Product child, int quantity) {
-    final available =
-        child.availableQuantity - (widget.reserved[child.id] ?? 0);
+    final available = _availableStock(child);
     if (quantity > 0 && quantity > available) {
       _unavailable(child, () => _quantities.remove(child.id));
       return;
@@ -334,7 +339,15 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                 children: [
                   Row(
                     children: [
-                      Expanded(child: _ProductIdentity(product: widget.parent)),
+                      Expanded(
+                        child: _ProductIdentity(
+                          product: widget.parent,
+                          subtitle: _packStockLabel(
+                            widget.parent.availableQuantity,
+                          ),
+                          warning: widget.parent.availableQuantity <= 0,
+                        ),
+                      ),
                       IconButton(
                         onPressed: () => Navigator.pop(context),
                         tooltip: 'Close',
@@ -370,15 +383,6 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                       ),
                     ],
                   ),
-                  if (widget.parent.availableQuantity <= 0)
-                    const Text(
-                      'Out of stock',
-                      style: TextStyle(
-                        color: loackerAccent,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
                   const SizedBox(height: 8),
                   if (widget.children.isNotEmpty)
                     Text(
@@ -403,10 +407,8 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
               separatorBuilder: (_, _) => const Divider(height: 1),
               itemBuilder: (context, index) {
                 final child = widget.children[index];
-                final outOfStock =
-                    child.availableQuantity -
-                        (widget.reserved[child.id] ?? 0) <=
-                    0;
+                final available = _availableStock(child);
+                final outOfStock = available <= 0;
                 return Padding(
                   padding: const EdgeInsets.symmetric(vertical: 8),
                   child: Row(
@@ -414,7 +416,10 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                       Expanded(
                         child: _ProductIdentity(
                           product: child,
-                          subtitle: outOfStock ? 'Out of stock' : null,
+                          subtitle:
+                              outOfStock
+                                  ? 'Out of stock'
+                                  : '$available available',
                           warning: outOfStock,
                         ),
                       ),
