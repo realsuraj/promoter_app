@@ -22,6 +22,7 @@ class PromoterProfile {
     required this.trackingAuthorizedUntil,
     this.presenceIntervalMinutes = 15,
     this.locationUploadToken,
+    this.coordinateRequestStatus,
   });
 
   final String id;
@@ -46,6 +47,7 @@ class PromoterProfile {
   final DateTime? trackingAuthorizedUntil;
   final int presenceIntervalMinutes;
   final String? locationUploadToken;
+  final String? coordinateRequestStatus;
 
   bool get hasLocationAndShift =>
       locationId?.trim().isNotEmpty == true &&
@@ -87,6 +89,7 @@ class PromoterProfile {
     'serverTime': serverTime.toIso8601String(),
     'trackingAuthorizedUntil': trackingAuthorizedUntil?.toIso8601String(),
     'presenceIntervalMinutes': presenceIntervalMinutes,
+    'coordinateRequestStatus': coordinateRequestStatus,
   };
 
   factory PromoterProfile.fromJson(Map<String, dynamic> json) =>
@@ -120,6 +123,7 @@ class PromoterProfile {
                 ? (json['presenceIntervalMinutes'] as num).toInt()
                 : 15,
         locationUploadToken: json['locationUploadToken'] as String?,
+        coordinateRequestStatus: json['coordinateRequestStatus'] as String?,
       );
 }
 

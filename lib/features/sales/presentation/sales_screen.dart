@@ -207,10 +207,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       if (!await ensureAttendanceLocationAccess(context) || !mounted) return;
       await attendance.punchIn();
       await _loadPunchState();
+      if (mounted) setState(() => _profile = _loadLocalProfile());
     } on MissingKioskCoordinates catch (error) {
       if (mounted) {
-        await promptForKioskCoordinates(context, error.profile);
-        if (mounted) setState(() => _profile = _loadLocalProfile());
+        final sent = await promptForKioskCoordinates(context, error.profile);
+        if (sent && mounted) await _reloadLocationProfile();
       }
     } catch (error) {
       if (mounted) {
@@ -543,6 +544,12 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
   }
 
+  Future<PromoterProfile> _reloadLocationProfile() {
+    final profile = _loadProfile();
+    setState(() => _profile = profile);
+    return profile;
+  }
+
   Future<PromoterProfile> _loadLocalProfile() async {
     final ownerId = await _ownerId;
     if (ownerId == null) throw StateError('No local promoter account.');
@@ -638,7 +645,11 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         onRefresh: _refreshAndSync,
         child: LoackerHomeLayout(
           headerBuilder:
-              (compact) => _LocationHeader(profile: _profile, compact: compact),
+              (compact) => _LocationHeader(
+                profile: _profile,
+                refreshProfile: _reloadLocationProfile,
+                compact: compact,
+              ),
           punchBuilder:
               (height, compact) => _attendancePunchCard(tileHeight: height),
           summary: FutureBuilder<SalesSummary>(
@@ -1052,8 +1063,13 @@ class _PunchElapsedTimeState extends State<_PunchElapsedTime> {
 }
 
 class _LocationHeader extends StatefulWidget {
-  const _LocationHeader({required this.profile, this.compact = false});
+  const _LocationHeader({
+    required this.profile,
+    required this.refreshProfile,
+    this.compact = false,
+  });
   final Future<PromoterProfile> profile;
+  final Future<PromoterProfile> Function() refreshProfile;
   final bool compact;
 
   @override
@@ -1062,35 +1078,12 @@ class _LocationHeader extends StatefulWidget {
 
 class _LocationHeaderState extends State<_LocationHeader> {
   Future<Position?>? _currentPosition;
-  Map<String, dynamic>? _targetLocation;
   bool _findingCoordinates = false;
 
   @override
   void initState() {
     super.initState();
     _loadCurrentPositionFor(widget.profile);
-    unawaited(_loadTargetLocation());
-  }
-
-  Future<void> _loadTargetLocation() async {
-    try {
-      final tokens = context.read<TokenStore>();
-      final profileFuture = widget.profile;
-      final profile = await profileFuture;
-      final ownerId = await tokens.userId();
-      if (ownerId == null) return;
-      final target = await (await OfflineSalesQueue.open()).readSnapshot(
-        ownerId,
-        'target_location',
-      );
-      if (!mounted || profileFuture != widget.profile) return;
-      setState(() {
-        _targetLocation =
-            target is Map && target['locationId'] == profile.locationId
-                ? Map<String, dynamic>.from(target)
-                : null;
-      });
-    } catch (_) {}
   }
 
   @override
@@ -1099,7 +1092,6 @@ class _LocationHeaderState extends State<_LocationHeader> {
     if (oldWidget.profile != widget.profile) {
       _currentPosition = null;
       _loadCurrentPositionFor(widget.profile);
-      unawaited(_loadTargetLocation());
     }
   }
 
@@ -1139,9 +1131,18 @@ class _LocationHeaderState extends State<_LocationHeader> {
     if (_findingCoordinates) return;
     setState(() => _findingCoordinates = true);
     try {
-      final target = await showKioskCoordinates(context, profile);
-      if (target != null && mounted) {
-        setState(() => _targetLocation = Map<String, dynamic>.from(target));
+      if (profile.coordinateRequestStatus == 'PENDING') {
+        await widget.refreshProfile();
+      } else if (await requestKioskCoordinates(context, profile) && mounted) {
+        await widget.refreshProfile();
+      }
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Could not refresh the coordinate request status.'),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _findingCoordinates = false);
@@ -1171,9 +1172,6 @@ class _LocationHeaderState extends State<_LocationHeader> {
         );
       }
       final profile = snapshot.data!;
-      final targetSet =
-          !profile.hasGeofence &&
-          _targetLocation?['locationId'] == profile.locationId;
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -1202,11 +1200,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
                       tooltip:
                           _findingCoordinates
                               ? 'Finding coordinates...'
-                              : profile.hasGeofence
-                              ? 'Find kiosk coordinates'
-                              : targetSet
-                              ? 'Update kiosk coordinates'
-                              : 'Set kiosk coordinates',
+                              : profile.coordinateRequestStatus == 'PENDING'
+                              ? 'Check coordinate approval'
+                              : 'Send kiosk coordinates for approval',
                       constraints: const BoxConstraints.tightFor(
                         width: 36,
                         height: 36,
@@ -1271,6 +1267,16 @@ class _LocationHeaderState extends State<_LocationHeader> {
   }
 
   Widget _yourLocation(PromoterProfile profile) {
+    if (profile.coordinateRequestStatus == 'PENDING' ||
+        profile.coordinateRequestStatus == 'REJECTED') {
+      return LoackerLocationStatus(
+        compact: widget.compact,
+        label:
+            profile.coordinateRequestStatus == 'PENDING'
+                ? 'Kiosk coordinates awaiting approval'
+                : 'Coordinates rejected. Tap the location icon to retry.',
+      );
+    }
     if (!profile.trackingAuthorized || !profile.hasLocationAndShift) {
       return LoackerLocationStatus(
         compact: widget.compact,
@@ -1305,18 +1311,8 @@ class _LocationHeaderState extends State<_LocationHeader> {
             label: 'Enable precise GPS access',
           );
         }
-        final targetMatches =
-            _targetLocation?['locationId'] == profile.locationId;
-        final latitude =
-            profile.latitude ??
-            (targetMatches
-                ? (_targetLocation?['latitude'] as num?)?.toDouble()
-                : null);
-        final longitude =
-            profile.longitude ??
-            (targetMatches
-                ? (_targetLocation?['longitude'] as num?)?.toDouble()
-                : null);
+        final latitude = profile.latitude;
+        final longitude = profile.longitude;
         final coordinates =
             '${position.latitude.toStringAsFixed(5)}, '
             '${position.longitude.toStringAsFixed(5)}';

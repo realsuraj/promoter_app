@@ -37,7 +37,6 @@ class AttendanceTrackingService {
   Stopwatch? _authorizationAge;
   Duration _authorizationLifetime = Duration.zero;
   PromoterProfile? _trackingProfile;
-  Map<String, Object?>? _trackingDeviceTarget;
   String? _nativeConfiguration;
   String? _uploadToken;
   int _generation = 0;
@@ -126,33 +125,30 @@ class AttendanceTrackingService {
 
   Future<void> checkPunchInKiosk() async {
     final assignment = await _assignment();
-    await _requireKiosk(assignment.ownerId, assignment.assigned);
+    _requireKiosk(assignment.assigned);
   }
 
-  Future<void> _requireKiosk(String ownerId, PromoterProfile profile) async {
+  void _requireKiosk(PromoterProfile profile) {
     if (!profile.hasLocationAndShift) {
       throw StateError('Ask your administrator to assign a kiosk and shift.');
     }
-    if (!(await _resolveKiosk(ownerId, profile)).profile.hasGeofence) {
+    if (!profile.hasGeofence) {
       throw MissingKioskCoordinates(profile);
     }
   }
 
-  Future<Map<String, Object?>> registerKioskCoordinates(
+  Future<void> submitKioskCoordinates(
     PromoterProfile requested,
     Position position,
   ) async {
-    final (:ownerId, :assigned) = await _assignment();
-    if (!assigned.hasLocationAndShift ||
-        assigned.id != requested.id ||
-        assigned.locationId != requested.locationId) {
+    if (await _tokens.isOfflineSession() || await _tokens.isBackendDisabled()) {
       throw StateError(
-        'Your kiosk assignment changed. Open the current assignment and try again.',
+        'Sign in online to send kiosk coordinates for approval.',
       );
     }
-    if (assigned.hasGeofence) {
+    if (await _tokens.userId() == null || !requested.hasLocationAndShift) {
       throw StateError(
-        'Your administrator has configured kiosk coordinates. Try punching in again.',
+        'Refresh your assigned kiosk and try sending coordinates again.',
       );
     }
     if (!PromoterProfile.validCoordinates(
@@ -169,24 +165,20 @@ class AttendanceTrackingService {
         'Get a fresh, accurate GPS fix while standing at the kiosk.',
       );
     }
-    final target = <String, Object?>{
-      'locationId': assigned.locationId,
-      'locationName': assigned.locationName,
-      'latitude': position.latitude,
-      'longitude': position.longitude,
-      'accuracyMeters': position.accuracy,
-      'capturedAtUtc': position.timestamp.toUtc().toIso8601String(),
-      'allowedDistanceMeters': assigned.geofenceRadiusMeters,
-      'accessId': await _tokens.importedAccessId(),
-      'source': 'PROMOTER_DEVICE_GPS',
-    };
-    await (await _queue).saveSnapshot(ownerId, 'target_location', target);
-    return target;
+    await _api.requestKioskCoordinates(
+      promoterId: requested.id,
+      locationId: requested.locationId!,
+      latitude: position.latitude,
+      longitude: position.longitude,
+      accuracyMeters: position.accuracy,
+      capturedAt: position.timestamp,
+      mockLocation: position.isMocked,
+    );
   }
 
   Future<void> punchIn() async {
     final (:ownerId, :assigned) = await _assignment();
-    await _requireKiosk(ownerId, assigned);
+    _requireKiosk(assigned);
     if (!await _tokens.locationConsentGiven()) {
       throw StateError('Enable location access before punching in.');
     }
@@ -320,7 +312,7 @@ class AttendanceTrackingService {
         if (fetched.locationUploadToken != null)
           _uploadToken = fetched.locationUploadToken;
       }
-      final (:profile, :deviceTarget) = await _resolveKiosk(ownerId, assigned);
+      final profile = assigned;
       if (!profile.hasLocationAndShift || !profile.hasGeofence) {
         _authorizationAge = null;
         await _stopPositionStream();
@@ -345,7 +337,6 @@ class AttendanceTrackingService {
       _authorizationAge = Stopwatch()..start();
       _authorizationLifetime = lifetime;
       _trackingProfile = profile;
-      _trackingDeviceTarget = deviceTarget;
       _sampleIntervalMinutes =
           await (await _queue).readSnapshot(ownerId, oneMinutePreference) ==
                   true
@@ -385,7 +376,6 @@ class AttendanceTrackingService {
           'radius': profile.geofenceRadiusMeters,
           'presenceIntervalMinutes': _sampleIntervalMinutes,
           'locationId': profile.locationId,
-          if (deviceTarget != null) 'targetLocation': deviceTarget,
           'uploadUrl': offlineMode ? '' : _api.locationUploadUrl,
           'uploadToken': offlineMode ? '' : (_uploadToken ?? ''),
         };
@@ -439,33 +429,6 @@ class AttendanceTrackingService {
       accuracy: LocationAccuracy.high,
       distanceFilter: 0,
     );
-  }
-
-  Future<({PromoterProfile profile, Map<String, Object?>? deviceTarget})>
-  _resolveKiosk(String ownerId, PromoterProfile profile) async {
-    if (profile.hasGeofence) return (profile: profile, deviceTarget: null);
-    final target = await (await _queue).readSnapshot(
-      ownerId,
-      'target_location',
-    );
-    if (target is! Map || target['locationId'] != profile.locationId) {
-      return (profile: profile, deviceTarget: null);
-    }
-    final latitude = (target['latitude'] as num?)?.toDouble();
-    final longitude = (target['longitude'] as num?)?.toDouble();
-    if (!PromoterProfile.validCoordinates(latitude, longitude)) {
-      return (profile: profile, deviceTarget: null);
-    }
-    final resolved = PromoterProfile.fromJson({
-      ...profile.toJson(),
-      'locationUploadToken': profile.locationUploadToken,
-      'latitude': latitude,
-      'longitude': longitude,
-      'geofenceRadiusMeters':
-          (target['allowedDistanceMeters'] as num?)?.toDouble() ??
-          profile.geofenceRadiusMeters,
-    });
-    return (profile: resolved, deviceTarget: Map<String, Object?>.from(target));
   }
 
   Future<void> _recordPosition(Position position) async {
@@ -535,7 +498,6 @@ class AttendanceTrackingService {
                 : 'OUT',
         'distanceMeters': distance,
         'locationId': profile.locationId,
-        if (_trackingDeviceTarget case final target?) 'targetLocation': target,
       };
       await queue.enqueueLocationEvent(ownerId: ownerId, event: event);
       final offlineMode =

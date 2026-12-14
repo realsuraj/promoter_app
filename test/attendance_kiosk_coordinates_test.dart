@@ -11,14 +11,43 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 class _Tokens extends TokenStore {
   _Tokens() : super(const FlutterSecureStorage());
 
+  bool offline = true;
+
   @override
-  Future<bool> isOfflineSession() async => true;
+  Future<bool> isOfflineSession() async => offline;
   @override
-  Future<String?> userId() async => 'promoter';
+  Future<bool> isBackendDisabled() async => false;
+  @override
+  Future<String?> userId() async => offline ? 'promoter' : 'online-account';
   @override
   Future<String?> importedAccessId() async => 'grant';
   @override
   Future<bool> locationConsentGiven() async => false;
+}
+
+class _Api extends ApiClient {
+  _Api(TokenStore tokens) : super(tokens);
+
+  late PromoterProfile profile;
+  String? requestedLocation;
+  String? requestedPromoter;
+
+  @override
+  Future<PromoterProfile> getPromoterProfile() async => profile;
+
+  @override
+  Future<void> requestKioskCoordinates({
+    required String promoterId,
+    required String locationId,
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required DateTime capturedAt,
+    required bool mockLocation,
+  }) async {
+    requestedLocation = locationId;
+    requestedPromoter = promoterId;
+  }
 }
 
 void main() {
@@ -27,6 +56,8 @@ void main() {
   databaseFactory = databaseFactoryFfi;
   late OfflineSalesQueue queue;
   late AttendanceTrackingService service;
+  late _Tokens tokens;
+  late _Api api;
   final profile = <String, dynamic>{
     'id': 'promoter',
     'locationId': 'site',
@@ -51,9 +82,10 @@ void main() {
   setUp(() async {
     queue = await OfflineSalesQueue.open(databaseFile: inMemoryDatabasePath);
     await queue.saveProfile('promoter', profile);
-    final tokens = _Tokens();
+    tokens = _Tokens();
+    api = _Api(tokens)..profile = PromoterProfile.fromJson(profile);
     service = AttendanceTrackingService(
-      api: ApiClient(tokens),
+      api: api,
       tokens: tokens,
       queue: Future.value(queue),
     );
@@ -62,7 +94,7 @@ void main() {
   tearDown(() => queue.close());
 
   test(
-    'missing, incomplete, or other kiosk coordinates block punch creation',
+    'missing, incomplete, or legacy device coordinates block punch creation',
     () async {
       await expectLater(
         service.punchIn(),
@@ -74,7 +106,7 @@ void main() {
         throwsA(isA<MissingKioskCoordinates>()),
       );
       await queue.saveSnapshot('promoter', 'target_location', {
-        'locationId': 'other',
+        'locationId': 'site',
         'latitude': 19.1,
         'longitude': 72.8,
       });
@@ -87,23 +119,41 @@ void main() {
   );
 
   test(
-    'device registration permits the same kiosk without creating a punch',
+    'sending a valid request does not enable punching in before approval',
     () async {
       final assigned = PromoterProfile.fromJson(profile);
+      tokens.offline = false;
       await expectLater(
-        service.registerKioskCoordinates(assigned, fix(mocked: true)),
+        service.submitKioskCoordinates(assigned, fix(mocked: true)),
         throwsStateError,
       );
-      await service.registerKioskCoordinates(assigned, fix());
-      await service.checkPunchInKiosk();
+      expect(api.requestedLocation, isNull);
+      await service.submitKioskCoordinates(assigned, fix());
+      expect(api.requestedLocation, 'site');
+      expect(api.requestedPromoter, 'promoter');
+      api.profile = PromoterProfile.fromJson({
+        ...profile,
+        'coordinateRequestStatus': 'PENDING',
+      });
+      await expectLater(
+        service.checkPunchInKiosk(),
+        throwsA(isA<MissingKioskCoordinates>()),
+      );
       expect((await queue.localProfile('promoter'))?['latitude'], isNull);
+      expect(await queue.readSnapshot('promoter', 'target_location'), isNull);
       expect(await queue.presence('promoter'), isEmpty);
-      await expectLater(service.punchIn(), throwsA(isA<StateError>()));
+      api.profile = PromoterProfile.fromJson({
+        ...profile,
+        'coordinateRequestStatus': 'APPROVED',
+        'latitude': 19.1,
+        'longitude': 72.8,
+      });
+      await service.checkPunchInKiosk();
     },
   );
 
   test(
-    'admin coordinates bypass registration and cannot be overwritten by it',
+    'offline sessions can use cached approved coordinates and cannot send requests',
     () async {
       final previouslyAssigned = PromoterProfile.fromJson(profile);
       await queue.saveProfile('promoter', {
@@ -113,10 +163,11 @@ void main() {
       });
       await service.checkPunchInKiosk();
       await expectLater(
-        service.registerKioskCoordinates(previouslyAssigned, fix()),
+        service.submitKioskCoordinates(previouslyAssigned, fix()),
         throwsStateError,
       );
       expect(await queue.readSnapshot('promoter', 'target_location'), isNull);
+      expect(api.requestedLocation, isNull);
     },
   );
 }

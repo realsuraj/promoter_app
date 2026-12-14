@@ -168,6 +168,29 @@ class ApiClient {
     return PromoterProfile.fromJson(response.data!);
   }
 
+  Future<void> requestKioskCoordinates({
+    required String promoterId,
+    required String locationId,
+    required double latitude,
+    required double longitude,
+    required double accuracyMeters,
+    required DateTime capturedAt,
+    required bool mockLocation,
+  }) async {
+    await _dio.post<void>(
+      '/promoter/kiosk-coordinate-requests',
+      data: {
+        'promoterId': promoterId,
+        'locationId': locationId,
+        'latitude': latitude,
+        'longitude': longitude,
+        'accuracyMeters': accuracyMeters,
+        'capturedAt': capturedAt.toUtc().toIso8601String(),
+        'mockLocation': mockLocation,
+      },
+    );
+  }
+
   Future<AttendanceSnapshot> getAttendanceToday() async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/promoter/attendance/today',
