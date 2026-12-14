@@ -2,15 +2,15 @@
 
 ## Connect to the Java backend
 
-Start the service in `../java-backend`, then launch the app. Android emulator builds use `http://10.0.2.2:8080/api/v1` by default. For a physical device, pass your development computer's LAN address:
+Online sign-in is the default. Start the service in `../java-backend`. IDE launches and the workspace's `Promoter-Presence.apk` use the Java server's local network address, `http://192.168.1.144:8080/api/v1`, when `API_BASE_URL` is omitted.
 
 ```sh
-flutter run --dart-define=API_BASE_URL=http://192.168.1.10:8080/api/v1
+flutter build apk --debug
 ```
 
-Use an administrator-created promoter account or an administrator-issued offline access file. The backend does not seed sample accounts.
+If the server address changes, pass its reachable API URL with `--dart-define=API_BASE_URL=...`. For an Android Studio emulator using the host alias, pass `--dart-define=API_BASE_URL=http://10.0.2.2:8080/api/v1`. For devices outside the local network, use the deployed Java service's HTTPS URL. Sign in with the employee ID and account password issued by the administrator.
 
-The app uses the Java service for authentication, products, sales, dashboard totals, profile, attendance, and target data. Sales and 15-minute GPS samples are saved in the local queue while offline and can be exported for administrator import.
+The app uses the Java service for authentication, products, sales, profiles, and attendance. It retries eligible queued sales on startup, when the network reconnects, and when Online mode is selected. Sales created from an administrator's access-file catalog keep their CSV import workflow.
 
 ## Offline Access with an admin file
 
@@ -39,8 +39,6 @@ Regression checks: `flutter test test/offline_storage_test.dart test/access_file
 Shift calculations use the assigned IANA time zone, including overnight shifts and daylight saving changes. Online Android sessions receive a scoped credential for location upload only. The native foreground service uploads saved fixes independently of the Flutter screen and retries pending records every minute while the shift is active. Only acknowledged events are marked synced. Ordinary login and refresh credentials are not copied into the native service configuration.
 
 Offline access-file sessions save fixes locally and require administrator CSV import. Live admin updates require online sign-in, a reachable API, configured kiosk coordinates, location consent, precise background permission and notifications. Force-stop and manufacturer battery restrictions can interrupt collection, and missing intervals remain visible.
-
-The debug APK uses the emulator API address `http://10.0.2.2:8080/api/v1`. Physical devices need a reachable API_BASE_URL at build time.
 
 Attendance checks passed with `flutter test test/attendance_permission_test.dart test/shift_schedule_test.dart test/promoter_models_test.dart test/offline_storage_test.dart` and Android service/uploader tests. The broader pre-existing layout and access-file tests still contain outdated branding and fixture assumptions.
 

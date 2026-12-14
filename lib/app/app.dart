@@ -62,8 +62,10 @@ class _PromoterAppState extends State<PromoterApp> {
       redirect: (context, state) async {
         final auth = _authCubit.state;
         final location = state.matchedLocation;
-        if (auth.status == AuthStatus.initial || auth.isLoading)
+        if (auth.isLoading && location == '/login') return null;
+        if (auth.status == AuthStatus.initial || auth.isLoading) {
           return location == '/' ? null : '/';
+        }
         if (!auth.isAuthenticated) {
           return location == '/login' ? null : '/login';
         }

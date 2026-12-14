@@ -51,10 +51,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   late final Future<String?> _ownerId;
   late final StreamSubscription<List<ConnectivityResult>>
   _connectivitySubscription;
+  late final StreamSubscription<bool> _backendModeSubscription;
   List<QueuedSale> _queuedSales = const [];
   bool _hasNetwork = true;
+  bool? _serverReachable;
   bool _syncing = false;
   bool _isOfflineMode = false;
+  Future<void>? _refreshing;
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
@@ -78,12 +81,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
       _onConnectivityChanged,
     );
+    _backendModeSubscription = _tokens.backendModeChanges.listen((_) {
+      unawaited(_initializeScreen());
+    });
     _products = _loadLocalProducts();
     _recentSales = _orders.watch(_ownerId, limit: 5);
     _summary = _loadLocalSummary();
     _profile = _loadLocalProfile();
-    unawaited(_initializeScreen());
-    unawaited(_checkConnectivity());
+    unawaited(_checkConnectivity().then((_) => _initializeScreen()));
     unawaited(_loadQueuedSales());
   }
 
@@ -152,14 +157,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     if (!mounted) return;
     setState(() {
       _isOfflineMode = offline || backendDisabled;
-      _refreshDashboard(afterOrders: _orders.refresh(_ownerId));
     });
-    unawaited(_refreshProductsFromServer());
+    if (!_isOfflineMode && _hasNetwork) await _refreshAndSync();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Foregrounding the app must not start background server traffic.
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_checkConnectivity().then((_) => _initializeScreen()));
+    }
   }
 
   @override
@@ -167,6 +173,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     unawaited(_productsRevisionSubscription.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_connectivitySubscription.cancel());
+    unawaited(_backendModeSubscription.cancel());
     super.dispose();
   }
 
@@ -254,8 +261,19 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
     if (mounted && connected != _hasNetwork) {
       setState(() => _hasNetwork = connected);
+      if (connected) {
+        unawaited(_initializeScreen());
+        unawaited(
+          context
+              .read<AttendanceTrackingService>()
+              .retryPendingUploads()
+              .catchError(
+                (Object error) =>
+                    debugPrint('Attendance upload retry failed: $error'),
+              ),
+        );
+      }
     }
-    // Network recovery only updates the connection indicator.
   }
 
   Future<void> _loadQueuedSales() async {
@@ -294,13 +312,21 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     _syncing = true;
     try {
-      if (await _tokens.isBackendDisabled()) return;
+      if (await _tokens.isOfflineSession() ||
+          await _tokens.isBackendDisabled()) {
+        return;
+      }
       final queue = await _offlineQueue;
       final ownerId = await _ownerId;
       if (ownerId == null) return;
       final authenticatedOwner = await _tokens.authenticatedUserId();
       if (authenticatedOwner != ownerId) return;
       for (final sale in await queue.pending(ownerId)) {
+        if (!mounted ||
+            !_hasNetwork ||
+            await _tokens.authenticatedUserId() != ownerId) {
+          break;
+        }
         try {
           final serverTransactionId = await _api.recordSaleItems(
             items: _serverItems(sale.items),
@@ -311,7 +337,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             serverTransactionId: serverTransactionId,
           );
         } on DioException catch (error) {
+          if (error.type == DioExceptionType.cancel) break;
           await _recordSyncFailure(queue, sale.idempotencyKey, error);
+          final status = error.response?.statusCode;
+          if (status == null || status == 401 || status >= 500) break;
         } catch (error) {
           await queue.recordFailure(sale.idempotencyKey, error.toString());
         }
@@ -341,7 +370,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       );
       return;
     }
-    await _syncQueuedSales();
+    await _refreshAndSync();
     if (!mounted) return;
     setState(() {
       _summary = _loadLocalSummary();
@@ -393,22 +422,24 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         'This session could not be linked to the promoter account.',
       );
     }
-    final syncEligible = items.every((item) => item['localOnly'] != true);
-    await queue.enqueue(
+    final offlineSession = await _tokens.isOfflineSession();
+    final syncEligible = await queue.enqueue(
       ownerId: ownerId,
       idempotencyKey: key,
       items: items,
-      syncEligible: syncEligible,
+      syncEligible: items.every((item) => item['localOnly'] != true),
+      useServerCatalog:
+          !offlineSession && await _tokens.authenticatedUserId() == ownerId,
     );
     if (!syncEligible) {
       await _loadQueuedSales();
       return 'LOCAL_ONLY';
     }
-    if (await _tokens.isOfflineSession() || await _tokens.isBackendDisabled()) {
+    if (offlineSession || await _tokens.isBackendDisabled()) {
       await _loadQueuedSales();
       return 'PENDING';
     }
-    if (!_hasNetwork) {
+    if (!_hasNetwork || await _tokens.authenticatedUserId() != ownerId) {
       await queue.recordFailure(key, 'Waiting for a network connection.');
       await _loadQueuedSales();
       return 'PENDING';
@@ -468,29 +499,24 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool get _hasUnsyncedSales =>
       _queuedSales.any((sale) => sale.status != 'SYNCED');
 
-  Future<bool> _offlineModeEnabled() async =>
-      await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
-
-  void _refreshDashboard({Future<void>? afterOrders}) {
-    _summary = _loadLocalSummary(afterOrders: afterOrders);
-    _profile = _loadProfile();
-  }
-
   Future<void> _refresh() {
-    final refresh = _orders.refresh(_ownerId);
+    final orders = _orders.refresh(_ownerId);
+    final products = _refreshProductsFromServer();
+    final summary = _loadLocalSummary(afterOrders: orders);
+    final profile = _loadProfile();
     setState(() {
-      _refreshDashboard(afterOrders: refresh);
-      _products = _refreshProductsFromServer();
+      _summary = summary;
+      _profile = profile;
+      _products = products;
     });
-    return refresh;
+    return Future.wait<void>([orders, products.then((_) {})]);
   }
 
-  Future<void> _refreshAndSync() async {
-    await Future.wait([_refresh(), _syncQueuedSales()]);
-    if (mounted)
-      setState(() {
-        _summary = _loadLocalSummary();
-      });
+  Future<void> _refreshAndSync() {
+    return _refreshing ??= () async {
+      await _syncQueuedSales();
+      if (mounted) await _refresh();
+    }().whenComplete(() => _refreshing = null);
   }
 
   Future<PromoterProfile> _loadProfile() async {
@@ -545,7 +571,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       }
       final products = await _api.getProducts();
       final ownerId = await _ownerId;
-      if (ownerId != null) {
+      if (ownerId != null && await tokens.userId() == ownerId) {
         final queue = await _offlineQueue;
         await queue.saveProducts(
           ownerId,
@@ -554,12 +580,12 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       }
       final allProducts = await _loadLocalProducts();
       if (mounted) {
-        setState(() {
-          _products = Future.value(allProducts);
-        });
+        setState(() => _serverReachable = true);
+        context.read<ProductsRevisionCubit>().increment();
       }
       return allProducts;
     } catch (_) {
+      if (mounted) setState(() => _serverReachable = false);
       return await _loadLocalProducts();
     }
   }
@@ -728,7 +754,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                       ),
                       const SizedBox(height: 8),
                       _recentSalesList(orders),
-                      if (!_hasNetwork || _hasUnsyncedSales) ...[
+                      if (!_isOfflineMode &&
+                              (!_hasNetwork || _serverReachable == false) ||
+                          _hasUnsyncedSales) ...[
                         const SizedBox(height: 16),
                         Card(
                           child: Padding(
@@ -746,21 +774,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                         ),
                                       ),
                                     ),
-                                    FutureBuilder<bool>(
-                                      future: _offlineModeEnabled(),
-                                      builder: (context, snapshot) {
-                                        final offlineMode =
-                                            snapshot.data ?? _isOfflineMode;
-                                        return Text(
-                                          offlineMode
-                                              ? 'Offline mode'
-                                              : _hasNetwork
-                                              ? (_syncing
-                                                  ? 'Syncing'
-                                                  : 'Online')
-                                              : 'Offline',
-                                        );
-                                      },
+                                    Text(
+                                      _isOfflineMode
+                                          ? 'Offline mode'
+                                          : !_hasNetwork
+                                          ? 'Offline'
+                                          : _syncing
+                                          ? 'Syncing'
+                                          : _serverReachable == true
+                                          ? 'Online'
+                                          : 'Server unavailable',
                                     ),
                                   ],
                                 ),

@@ -6,13 +6,15 @@ import '../../features/sales/domain/models.dart';
 import '../../features/sales/domain/promoter_models.dart';
 
 class ApiClient {
-  ApiClient(this._tokens)
+  static const _defaultBaseUrl = String.fromEnvironment(
+    'API_BASE_URL',
+    defaultValue: 'http://192.168.1.144:8080/api/v1',
+  );
+
+  ApiClient(this._tokens, {String baseUrl = _defaultBaseUrl})
     : _dio = Dio(
         BaseOptions(
-          baseUrl: const String.fromEnvironment(
-            'API_BASE_URL',
-            defaultValue: 'http://10.0.2.2:8080/api/v1',
-          ),
+          baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 12),
           receiveTimeout: const Duration(seconds: 20),
           headers: const {'Accept': 'application/json'},
@@ -20,10 +22,7 @@ class ApiClient {
       ),
       _publicDio = Dio(
         BaseOptions(
-          baseUrl: const String.fromEnvironment(
-            'API_BASE_URL',
-            defaultValue: 'http://10.0.2.2:8080/api/v1',
-          ),
+          baseUrl: baseUrl,
           connectTimeout: const Duration(seconds: 12),
           receiveTimeout: const Duration(seconds: 20),
           headers: const {
@@ -34,7 +33,8 @@ class ApiClient {
       ) {
     final backendGuard = InterceptorsWrapper(
       onRequest: (options, handler) async {
-        if (await _tokens.isBackendDisabled()) {
+        if (await _tokens.isOfflineSession() ||
+            await _tokens.isBackendDisabled()) {
           handler.reject(
             DioException(
               requestOptions: options,
@@ -55,40 +55,33 @@ class ApiClient {
           handler.next(error);
           return;
         }
+        final request = error.requestOptions;
         try {
-          final next = await _refreshOnce();
-          final request = error.requestOptions;
-          request.extra['retried'] = true;
-          request.headers['Authorization'] = 'Bearer ${next.accessToken}';
-          handler.resolve(await _dio.fetch<dynamic>(request));
+          final access = await _tokens.accessToken();
+          // Another request may already have rotated this session's tokens.
+          final refreshed =
+              access != null &&
+                      request.headers['Authorization'] != 'Bearer $access'
+                  ? access
+                  : (await _refreshOnce()).accessToken;
+          request.headers['Authorization'] = 'Bearer $refreshed';
         } catch (refreshError) {
           if (refreshError is DioException &&
               refreshError.response?.statusCode == 401) {
             await _tokens.clear();
           }
           handler.next(error);
+          return;
+        }
+        request.extra['retried'] = true;
+        try {
+          handler.resolve(await _dio.fetch<dynamic>(request));
+        } on DioException catch (retryError) {
+          handler.reject(retryError);
         }
       },
     );
     _dio.interceptors.add(backendGuard);
-    // Auth and other public endpoints must respect the same application-wide switch.
-    _publicDio.interceptors.add(
-      InterceptorsWrapper(
-        onRequest: (options, handler) async {
-          if (await _tokens.isBackendDisabled()) {
-            handler.reject(
-              DioException(
-                requestOptions: options,
-                type: DioExceptionType.cancel,
-                message: 'Backend access is disabled for this application.',
-              ),
-            );
-            return;
-          }
-          handler.next(options);
-        },
-      ),
-    );
   }
 
   final TokenStore _tokens;

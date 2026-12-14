@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/services.dart';
 
-import '../../../core/security/token_store.dart';
 import '../../../core/widgets/kiosk_icon.dart';
 import '../../../core/widgets/loacker_brand.dart';
 import 'bloc/auth_cubit.dart';
@@ -19,18 +18,6 @@ class _LoginScreenState extends State<LoginScreen> {
   final _login = TextEditingController();
   final _password = TextEditingController();
   bool _showPassword = false;
-  bool _backendDisabled = false;
-
-  @override
-  void initState() {
-    super.initState();
-    _loadBackendSetting();
-  }
-
-  Future<void> _loadBackendSetting() async {
-    final disabled = await context.read<TokenStore>().isBackendDisabled();
-    if (mounted) setState(() => _backendDisabled = disabled);
-  }
 
   @override
   void dispose() {
@@ -100,10 +87,7 @@ class _LoginScreenState extends State<LoginScreen> {
           autofillHints: const [AutofillHints.username],
           textInputAction: TextInputAction.next,
           autocorrect: false,
-          decoration: _inputDecoration(
-            hint: 'Employee ID or mobile',
-            icon: 'employee',
-          ),
+          decoration: _inputDecoration(hint: 'Employee ID', icon: 'employee'),
         ),
         SizedBox(height: compact ? 8 : 14),
         TextField(
@@ -206,39 +190,10 @@ class _LoginScreenState extends State<LoginScreen> {
                 label: const Text('Offline Access'),
               ),
             ),
-            if (_backendDisabled)
-              IconButton(
-                tooltip: 'Backend disabled',
-                icon: const Icon(Icons.info_outline, size: 18, color: _muted),
-                onPressed: loading ? null : _showBackendSetting,
-              ),
           ],
         ),
       ],
     ),
-  );
-
-  Future<void> _showBackendSetting() => showDialog<void>(
-    context: context,
-    builder:
-        (dialogContext) => AlertDialog(
-          title: const Text('Backend disabled'),
-          content: const Text('Enable it to sign in online.'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.of(dialogContext).pop(),
-              child: const Text('Close'),
-            ),
-            FilledButton(
-              onPressed: () async {
-                await context.read<TokenStore>().setBackendDisabled(false);
-                if (mounted) setState(() => _backendDisabled = false);
-                if (dialogContext.mounted) Navigator.of(dialogContext).pop();
-              },
-              child: const Text('Enable'),
-            ),
-          ],
-        ),
   );
 
   InputDecoration _inputDecoration({
@@ -276,10 +231,13 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   String _message(Object? error) {
-    if (error is DioException && error.response?.statusCode == 401)
-      return 'Sign in details were not accepted.';
-    if (error is DioException)
-      return 'Could not reach the service. Check your connection and try again.';
+    if (error is DioException) {
+      final status = error.response?.statusCode;
+      if (status == 401) return 'Check your employee ID and account password.';
+      if (status != null)
+        return 'The sign-in service returned an error. Try again.';
+      return 'Could not reach the sign-in service. Check your connection and try again.';
+    }
     return 'Sign in failed. Please try again.';
   }
 }

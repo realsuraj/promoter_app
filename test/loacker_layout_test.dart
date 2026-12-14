@@ -159,7 +159,7 @@ void main() {
     FlutterSecureStorage.setMockInitialValues({
       'offline_session': 'true',
       'offline_user_id': 'layout-preview',
-      'profile_backend_disabled': 'true',
+      'session_backend_disabled': 'true',
     });
     final messenger =
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -216,7 +216,7 @@ void main() {
       addTearDown(auth.close);
       await tester.pumpWidget(
         RepositoryProvider<TokenStore>.value(
-          value: const TokenStore(FlutterSecureStorage()),
+          value: TokenStore(const FlutterSecureStorage()),
           child: BlocProvider.value(
             value: auth,
             child: _app(const LoginScreen()),
@@ -283,7 +283,7 @@ void main() {
             'trackingAuthorized': false,
           });
         });
-        final tokens = const TokenStore(FlutterSecureStorage());
+        final tokens = TokenStore(const FlutterSecureStorage());
         final api = ApiClient(tokens);
         if (scenario.active) {
           await tokens.savePunchIn(

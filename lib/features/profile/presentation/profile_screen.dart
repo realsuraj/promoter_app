@@ -131,7 +131,6 @@ class _ProfileScreenState extends State<ProfileScreen>
       'hasLocalTarget': hasLocalTarget,
       'localTarget': hasLocalTarget ? localTarget : null,
       'offlineMode': offlineSession || backendDisabled,
-      'offlineSession': offlineSession,
       'punchedIn':
           punchedAt != null &&
           punchedShiftEnd != null &&
@@ -168,15 +167,22 @@ class _ProfileScreenState extends State<ProfileScreen>
     setState(() => _busy = true);
     try {
       final tokens = context.read<TokenStore>();
+      final attendance = context.read<AttendanceTrackingService?>();
       if (await tokens.isOfflineSession() && !offline) {
-        throw StateError('Online mode requires signing in while connected.');
+        throw StateError(
+          'Sign out, then sign in with your employee ID and account password to go online.',
+        );
+      }
+      if (await tokens.isOfflineSession() ||
+          await tokens.isBackendDisabled() == offline) {
+        return;
       }
       await tokens.setBackendDisabled(offline);
-      if (mounted)
-        setState(() {
-          _data = _load();
-        });
-      if (!offline && mounted) unawaited(_refreshOnline());
+      if (mounted) {
+        _reload();
+        if (!offline) unawaited(_refreshOnline());
+      }
+      await attendance?.resumeIfPunchedIn();
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -370,10 +376,7 @@ class _ProfileScreenState extends State<ProfileScreen>
           title: 'Online',
           description: 'Sync sales with the server.',
           selected: !(data['offlineMode']! as bool),
-          onTap:
-              _busy || data['offlineSession']! as bool
-                  ? null
-                  : () => _setOfflineMode(false),
+          onTap: _busy ? null : () => _setOfflineMode(false),
         ),
         const SizedBox(height: 3),
         _ConnectionOption(

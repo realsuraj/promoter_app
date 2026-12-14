@@ -58,8 +58,7 @@ class AttendanceTrackingService {
       _authorizationAge != null &&
       _authorizationAge!.elapsed < _authorizationLifetime;
 
-  Future<void> resumeIfPunchedIn() async {
-    _nativeConfiguration = null;
+  Future<void> retryPendingUploads() async {
     final offlineMode =
         await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
     final ownerId = await _tokens.userId();
@@ -70,6 +69,11 @@ class AttendanceTrackingService {
         // Keep queued samples for the next online opportunity.
       }
     }
+  }
+
+  Future<void> resumeIfPunchedIn() async {
+    _nativeConfiguration = null;
+    await retryPendingUploads();
     final punchedAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
     final now = DateTime.now().toUtc();
@@ -103,7 +107,15 @@ class AttendanceTrackingService {
     final ownerId = await _tokens.userId();
     if (ownerId == null) throw StateError('Sign in before punching in.');
     if (!offlineMode) {
-      return (ownerId: ownerId, assigned: await _api.getPromoterProfile());
+      try {
+        return (ownerId: ownerId, assigned: await _api.getPromoterProfile());
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status != null && status < 500) rethrow;
+        final cached = await (await _queue).localProfile(ownerId);
+        if (cached == null) rethrow;
+        return (ownerId: ownerId, assigned: PromoterProfile.fromJson(cached));
+      }
     }
     final cached = await (await _queue).localProfile(ownerId);
     if (cached == null) {

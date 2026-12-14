@@ -6,6 +6,7 @@ import 'package:promoter_kiosk/features/authentication/data/offline_access_servi
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
 import 'package:promoter_kiosk/core/utils/csv_codec.dart';
 import 'package:promoter_kiosk/features/sales/data/sales_csv_export.dart';
+import 'package:promoter_kiosk/features/sales/domain/models.dart';
 import 'package:sqflite/sqflite.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
@@ -169,6 +170,54 @@ void main() {
     },
   );
 
+  test('server catalog sales can sync after an access-file session', () async {
+    final access = package();
+    await queue.importAccessPackage(access);
+    const items = [
+      {'productId': 'product', 'quantity': 1, 'unitPrice': 12.5},
+    ];
+    expect(
+      await queue.enqueue(
+        ownerId: 'promoter',
+        idempotencyKey: 'file-sale',
+        items: items,
+        useServerCatalog: true,
+      ),
+      isFalse,
+    );
+
+    await queue.saveProducts(
+      'promoter',
+      (access['products'] as List)
+          .map((product) => Product.fromJson(product as Map<String, dynamic>))
+          .map((product) => product.toCatalogJson())
+          .toList(),
+    );
+    expect(
+      await queue.enqueue(
+        ownerId: 'promoter',
+        idempotencyKey: 'server-sale',
+        items: items,
+        useServerCatalog: true,
+      ),
+      isTrue,
+    );
+    final pending = await queue.pending('promoter');
+    expect(pending.single.idempotencyKey, 'server-sale');
+    expect(pending.single.accessId, isNull);
+
+    await queue.importAccessPackage(access);
+    expect(
+      await queue.enqueue(
+        ownerId: 'promoter',
+        idempotencyKey: 'next-file-sale',
+        items: items,
+        useServerCatalog: true,
+      ),
+      isFalse,
+    );
+  });
+
   test(
     'manual presence is durable, account scoped, and exported without profiles or products',
     () async {
@@ -196,7 +245,10 @@ void main() {
         'presence',
       });
       final dayColumn = csvRows.first.indexOf('attendance_day_id');
-      expect(csvRows.skip(1).map((row) => row[dayColumn]).toSet(), hasLength(1));
+      expect(
+        csvRows.skip(1).map((row) => row[dayColumn]).toSet(),
+        hasLength(1),
+      );
       expect(csv, isNot(contains('Test Candidate')));
       expect(csv, isNot(contains('sellingPrice')));
     },

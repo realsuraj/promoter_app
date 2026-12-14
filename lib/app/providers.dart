@@ -11,7 +11,7 @@ import '../features/sales/presentation/products_revision.dart';
 
 class AppDependencies {
   AppDependencies()
-    : tokenStore = const TokenStore(FlutterSecureStorage()),
+    : tokenStore = TokenStore(const FlutterSecureStorage()),
       productsRevision = ProductsRevisionCubit() {
     apiClient = ApiClient(tokenStore);
     offlineQueue = OfflineSalesQueue.open();
@@ -38,6 +38,7 @@ class AppDependencies {
 
   void dispose() {
     unawaited(attendanceTrackingService.stop(stopNative: false));
+    unawaited(tokenStore.dispose());
     unawaited(productsRevision.close());
     unawaited(
       offlineQueue.then((queue) => queue.close()).catchError((Object _) {}),

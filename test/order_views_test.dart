@@ -1,5 +1,7 @@
 // ignore_for_file: deprecated_member_use
 
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -9,13 +11,56 @@ import 'package:intl/intl.dart';
 import 'package:promoter_kiosk/core/network/api_client.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/core/widgets/loacker_page.dart';
+import 'package:promoter_kiosk/features/attendance/data/attendance_tracking_service.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
 import 'package:promoter_kiosk/features/sales/data/sales_orders.dart';
+import 'package:promoter_kiosk/features/sales/domain/models.dart';
+import 'package:promoter_kiosk/features/sales/domain/promoter_models.dart';
 import 'package:promoter_kiosk/features/sales/presentation/order_card.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
 import 'package:promoter_kiosk/features/sales/presentation/sales_history_screen.dart';
 import 'package:promoter_kiosk/features/sales/presentation/sales_screen.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class _SalesApi extends ApiClient {
+  _SalesApi(super.tokens);
+
+  final submittedKeys = <String>[];
+  int productLoads = 0;
+  final profile = PromoterProfile.fromJson({
+    'id': 'promoter',
+    'employeeCode': 'EMP002',
+    'fullName': 'Promoter',
+  });
+  final product = const Product(
+    id: 'bag',
+    name: 'Bag',
+    sku: 'BAG',
+    price: 10,
+    availableQuantity: 3,
+  );
+
+  @override
+  Future<List<Product>> getProducts() async {
+    productLoads++;
+    return [product];
+  }
+
+  @override
+  Future<PromoterProfile> getPromoterProfile() async => profile;
+
+  @override
+  Future<List<SaleHistory>> getSalesHistory() async => [];
+
+  @override
+  Future<String> recordSaleItems({
+    required List<Map<String, Object>> items,
+    required String idempotencyKey,
+  }) async {
+    submittedKeys.add(idempotencyKey);
+    return 'server-transaction';
+  }
+}
 
 Future<void> _settleOrders(WidgetTester tester) async {
   await tester.pump();
@@ -30,6 +75,107 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
+  testWidgets(
+    'network recovery uploads saved sales and refreshes the catalog',
+    (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
+      final tokens = TokenStore(const FlutterSecureStorage());
+      final subject = base64Url.encode(utf8.encode('{"sub":"promoter"}'));
+      FlutterSecureStorage.setMockInitialValues({
+        'access_token': 'header.$subject.signature',
+        'session_backend_disabled': 'true',
+      });
+      const connectivityStatus =
+          'dev.fluttercommunity.plus/connectivity_status';
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(
+        const MethodChannel(connectivityStatus),
+        (_) async => null,
+      );
+      messenger.setMockMethodCallHandler(
+        const MethodChannel('dev.fluttercommunity.plus/connectivity'),
+        (_) async => ['none'],
+      );
+      final api = _SalesApi(tokens);
+      final queue =
+          (await tester.runAsync(() async {
+            final storage = await OfflineSalesQueue.open(
+              databaseFile: inMemoryDatabasePath,
+            );
+            await storage.saveProfile('promoter', api.profile.toJson());
+            await storage.saveProducts('promoter', [
+              api.product.toCatalogJson(),
+            ]);
+            await storage.enqueue(
+              ownerId: 'promoter',
+              idempotencyKey: 'saved-order',
+              items: [
+                {'productId': 'bag', 'quantity': 1, 'unitPrice': 10},
+              ],
+            );
+            return storage;
+          }))!;
+      final revision = ProductsRevisionCubit();
+      final orders = SalesOrders(
+        queue: Future.value(queue),
+        api: api,
+        tokens: tokens,
+      );
+      final attendance = AttendanceTrackingService(
+        api: api,
+        tokens: tokens,
+        queue: orders.queue,
+      );
+      try {
+        await tester.pumpWidget(
+          MultiRepositoryProvider(
+            providers: [
+              RepositoryProvider<TokenStore>.value(value: tokens),
+              RepositoryProvider<ApiClient>.value(value: api),
+              RepositoryProvider<ProductsRevisionCubit>.value(value: revision),
+              RepositoryProvider<SalesOrders>.value(value: orders),
+              RepositoryProvider<AttendanceTrackingService>.value(
+                value: attendance,
+              ),
+            ],
+            child: MaterialApp(
+              theme: ThemeData(
+                cardTheme: const CardThemeData(margin: EdgeInsets.zero),
+              ),
+              home: const SalesScreen(),
+            ),
+          ),
+        );
+        await _settleOrders(tester);
+        await tokens.setBackendDisabled(false);
+        await _settleOrders(tester);
+        expect(api.submittedKeys, isEmpty);
+
+        await messenger.handlePlatformMessage(
+          connectivityStatus,
+          const StandardMethodCodec().encodeSuccessEnvelope(['wifi']),
+          (_) {},
+        );
+        for (var attempt = 0; attempt < 10 && revision.state == 0; attempt++) {
+          await _settleOrders(tester);
+        }
+        expect(api.submittedKeys, ['saved-order']);
+        expect(api.productLoads, 1);
+        expect(revision.state, 1);
+        final pending = await tester.runAsync(() => queue.pending('promoter'));
+        expect(pending, isEmpty);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await revision.close();
+        await tokens.dispose();
+        await tester.runAsync(queue.close);
+      }
+    },
+  );
+
   testWidgets('Home and History update the same order while switching tabs', (
     tester,
   ) async {
@@ -38,7 +184,7 @@ void main() {
     addTearDown(tester.view.resetDevicePixelRatio);
     addTearDown(tester.view.resetPhysicalSize);
     const owner = 'order-view-owner';
-    const tokens = TokenStore(FlutterSecureStorage());
+    final tokens = TokenStore(const FlutterSecureStorage());
     FlutterSecureStorage.setMockInitialValues({
       'offline_session': 'true',
       'offline_user_id': owner,

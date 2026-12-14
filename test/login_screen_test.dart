@@ -175,7 +175,7 @@ void main() {
       tester.widget<TextField>(find.byType(TextField).last).obscureText,
       isFalse,
     );
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Login'));
     await tester.pumpAndSettle();
     expect(repository.submittedLogin, 'EMP-01');
     expect(repository.submittedPassword, 'secret-password');

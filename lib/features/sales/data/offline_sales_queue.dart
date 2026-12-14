@@ -281,13 +281,14 @@ class OfflineSalesQueue {
     ''');
   }
 
-  Future<void> enqueue({
+  Future<bool> enqueue({
     required String ownerId,
     required String idempotencyKey,
     required List<Map<String, Object>> items,
     bool syncEligible = true,
+    bool useServerCatalog = false,
   }) async {
-    await _database.transaction((transaction) async {
+    final eligible = await _database.transaction((transaction) async {
       final grants = await transaction.query(
         'local_snapshots',
         where: 'owner_id = ? AND data_key = ?',
@@ -297,16 +298,25 @@ class OfflineSalesQueue {
         throw StateError(
           'Import your administrator access file before recording sales.',
         );
+      final hasServerCatalog =
+          useServerCatalog &&
+          syncEligible &&
+          (await transaction.query(
+            'local_snapshots',
+            where: 'owner_id = ? AND data_key = ?',
+            whereArgs: [ownerId, 'server_catalog'],
+          )).isNotEmpty;
       final grant =
-          grants.isEmpty
+          grants.isEmpty || hasServerCatalog
               ? null
               : jsonDecode(grants.single['value_json']! as String) as Map;
+      final eligible = grant == null && syncEligible;
       if (items.isEmpty) throw StateError('Select at least one product.');
       await transaction.insert('queued_sales', {
         'idempotency_key': idempotencyKey,
         'owner_id': ownerId,
         'items_json': jsonEncode(items),
-        'sync_eligible': grant == null && syncEligible ? 1 : 0,
+        'sync_eligible': eligible ? 1 : 0,
         'access_id': grant?['accessId'],
         'status': 'PENDING',
         'created_at': DateTime.now().toUtc().toIso8601String(),
@@ -325,14 +335,21 @@ class OfflineSalesQueue {
         if (changed != 1)
           throw StateError('Assigned stock changed. Refresh and try again.');
       }
+      return eligible;
     });
     _ordersChanged.add(null);
+    return eligible;
   }
 
   Future<void> importAccessPackage(Map<String, dynamic> package) async {
     final profile = Map<String, dynamic>.from(package['profile'] as Map);
     final ownerId = profile['id']! as String;
     await _database.transaction((transaction) async {
+      await transaction.delete(
+        'local_snapshots',
+        where: 'owner_id = ? AND data_key = ?',
+        whereArgs: [ownerId, 'server_catalog'],
+      );
       for (final raw in package['acknowledgedSales'] as List) {
         final acknowledged = raw as Map;
         final status = switch (acknowledged['status']) {
@@ -890,6 +907,12 @@ class OfflineSalesQueue {
         });
       }
       await batch.commit(noResult: true);
+      await transaction.insert('local_snapshots', {
+        'owner_id': ownerId,
+        'data_key': 'server_catalog',
+        'value_json': 'true',
+        'updated_at': DateTime.now().toUtc().toIso8601String(),
+      }, conflictAlgorithm: ConflictAlgorithm.replace);
     });
     _ordersChanged.add(null);
   }
