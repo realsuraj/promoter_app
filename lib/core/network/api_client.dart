@@ -187,14 +187,31 @@ class ApiClient {
     return response.data!['imageUrl'] as String;
   }
 
-  Future<Uint8List> promoterPhotoThumbnail(String url) async {
+  Future<({List<PromoterPhoto> items, String? nextBefore})> getMyPhotos({
+    String? before,
+  }) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/promoter/photos',
+      queryParameters: {if (before != null) 'before': before},
+    );
+    final page = response.data!;
+    return (
+      items:
+          (page['items'] as List)
+              .map((row) => PromoterPhoto.fromJson(row as Map<String, dynamic>))
+              .toList(),
+      nextBefore: page['nextBefore'] as String?,
+    );
+  }
+
+  Future<Uint8List> promoterPhoto(String url, {bool thumbnail = false}) async {
     const prefix = '/api/v1';
     if (!RegExp(r'^/api/v1/photos/[a-f0-9-]{36}$').hasMatch(url)) {
       throw const FormatException('Invalid photo URL.');
     }
     final response = await _dio.get<List<int>>(
       url.substring(prefix.length),
-      queryParameters: {'thumbnail': true},
+      queryParameters: {if (thumbnail) 'thumbnail': true},
       options: Options(responseType: ResponseType.bytes),
     );
     return Uint8List.fromList(response.data!);

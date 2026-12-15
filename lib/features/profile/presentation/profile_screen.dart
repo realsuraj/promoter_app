@@ -15,6 +15,7 @@ import '../../sales/data/return_export_service.dart';
 import '../../sales/presentation/return_export_dialog.dart';
 import '../../sales/domain/promoter_models.dart';
 import 'edit_profile_dialog.dart';
+import 'promoter_photo_gallery.dart';
 import 'promoter_photo_upload.dart';
 
 class ProfileScreen extends StatefulWidget {
@@ -399,6 +400,19 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
               ),
             ),
+            SizedBox(
+              width: double.infinity,
+              child: OutlinedButton.icon(
+                onPressed:
+                    () => Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => const PromoterPhotoGallery(),
+                      ),
+                    ),
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('View photos'),
+              ),
+            ),
             const SizedBox(height: 6),
           ],
         ],
@@ -547,7 +561,25 @@ class _ProfilePhoto extends StatelessWidget {
       height: 72,
       child: Stack(
         children: [
-          Align(alignment: Alignment.topLeft, child: avatar),
+          Align(
+            alignment: Alignment.topLeft,
+            child:
+                url == null
+                    ? avatar
+                    : Tooltip(
+                      message: 'View profile photo',
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap:
+                            () => showPromoterPhoto(
+                              context,
+                              url!,
+                              'Profile photo',
+                            ),
+                        child: avatar,
+                      ),
+                    ),
+          ),
           Positioned(
             bottom: 0,
             right: 0,
@@ -586,7 +618,10 @@ class _UploadedAvatarState extends State<_UploadedAvatar> {
   @override
   void initState() {
     super.initState();
-    _image = context.read<ApiClient>().promoterPhotoThumbnail(widget.url);
+    _image = context.read<ApiClient>().promoterPhoto(
+      widget.url,
+      thumbnail: true,
+    );
   }
 
   @override

@@ -135,6 +135,21 @@ class PromoterProfile {
       );
 }
 
+class PromoterPhoto {
+  PromoterPhoto.fromJson(Map<String, dynamic> json)
+    : id = json['id'] as String,
+      url = json['imageUrl'] as String,
+      isProfile = json['kind'] == 'PROFILE',
+      uploadedAt = DateTime.parse(json['uploadedAt'] as String);
+
+  final String id;
+  final String url;
+  final bool isProfile;
+  final DateTime uploadedAt;
+
+  String get label => isProfile ? 'Profile photo' : 'Work photo';
+}
+
 class AttendanceSnapshot {
   const AttendanceSnapshot({
     required this.dailyStatus,
