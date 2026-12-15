@@ -35,12 +35,6 @@ class AuthRepositoryImpl implements AuthRepository {
     }
     final access = await tokens.accessToken();
     final expires = await tokens.accessExpiresAt();
-    if (access != null &&
-        access.isNotEmpty &&
-        await tokens.isBackendDisabled()) {
-      _requiresPasswordChange = await tokens.passwordChangeRequired();
-      return true;
-    }
     if (access != null && access.isNotEmpty && expires != null) {
       final expiry = DateTime.tryParse(expires)?.toUtc();
       if (expiry != null &&
@@ -99,7 +93,6 @@ class AuthRepositoryImpl implements AuthRepository {
       refresh: next.refreshToken,
       expiresAt: next.accessExpiresAt,
     );
-    await tokens.setBackendDisabled(false);
     await tokens.setLastLoginName(login);
     _requiresPasswordChange = await tokens.passwordChangeRequired();
     if (!_requiresPasswordChange) await _cacheOnlineProfile();

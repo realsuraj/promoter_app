@@ -101,7 +101,7 @@ Future<bool> requestKioskCoordinates(
   final tokens = context.read<TokenStore>();
   final attendance = context.read<AttendanceTrackingService>();
   try {
-    if (await tokens.isOfflineSession() || await tokens.isBackendDisabled()) {
+    if (await tokens.isOfflineSession()) {
       throw StateError(
         'Sign in online to send kiosk coordinates for approval.',
       );

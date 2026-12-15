@@ -25,15 +25,10 @@ import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 class _Tokens extends TokenStore {
   _Tokens() : super(const FlutterSecureStorage());
-  bool offline = true;
   @override
   Future<String?> userId() async => 'page-preview';
   @override
   Future<bool> isOfflineSession() async => false;
-  @override
-  Future<bool> isBackendDisabled() async => offline;
-  @override
-  Future<void> setBackendDisabled(bool disabled) async => offline = disabled;
   @override
   Future<DateTime?> punchedInAt() async => null;
   @override
@@ -331,18 +326,11 @@ void main() {
         expect(find.text('Not set by administrator'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await _capturePage(tester, 'profile-$suffix');
-        await tester.ensureVisible(find.text('Online'));
-        await tester.tap(find.text('Online'));
-        await _settleStorage(tester);
-        expect(tokens.offline, isFalse);
-        await tester.tap(find.text('Offline'));
-        await _settleStorage(tester);
-        expect(tokens.offline, isTrue);
-        await tester.ensureVisible(find.text('Presence & account'));
+        expect(find.text('Connection Mode'), findsNothing);
+        await tester.ensureVisible(find.text('Settings'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Presence & account'));
-        await tester.pumpAndSettle();
-        expect(find.text('GPS-verified presence'), findsOneWidget);
+        expect(find.text('Record every minute'), findsNothing);
+        expect(find.text('GPS-verified presence'), findsNothing);
         expect(find.text('Export sales'), findsOneWidget);
         expect(find.text('Export presence'), findsOneWidget);
         expect(tester.takeException(), isNull);

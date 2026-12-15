@@ -150,7 +150,6 @@ void main() {
           ),
         );
         await _settleOrders(tester);
-        await tokens.setBackendDisabled(false);
         await _settleOrders(tester);
         expect(api.submittedKeys, isEmpty);
 
@@ -170,7 +169,6 @@ void main() {
       } finally {
         await tester.pumpWidget(const SizedBox.shrink());
         await revision.close();
-        await tokens.dispose();
         await tester.runAsync(queue.close);
       }
     },

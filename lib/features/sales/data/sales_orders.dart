@@ -61,9 +61,7 @@ class SalesOrders {
 
   Future<void> _refresh(String owner) async {
     try {
-      if (await tokens.isOfflineSession() ||
-          await tokens.isBackendDisabled() ||
-          await tokens.userId() != owner) {
+      if (await tokens.isOfflineSession() || await tokens.userId() != owner) {
         return;
       }
       final remote = await api.getSalesHistory();

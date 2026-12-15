@@ -53,7 +53,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   late final Future<String?> _ownerId;
   late final StreamSubscription<List<ConnectivityResult>>
   _connectivitySubscription;
-  late final StreamSubscription<bool> _backendModeSubscription;
   List<QueuedSale> _queuedSales = const [];
   bool _hasNetwork = true;
   bool? _serverReachable;
@@ -61,7 +60,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool _isOfflineMode = false;
   Future<void>? _refreshing;
   Future<PromoterProfile>? _profileRefresh;
-  Timer? _coordinateReviewTimer;
+  Timer? _onlineRetryTimer;
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
@@ -85,15 +84,21 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
       _onConnectivityChanged,
     );
-    _backendModeSubscription = _tokens.backendModeChanges.listen((_) {
-      unawaited(_initializeScreen());
-    });
     _products = _loadLocalProducts();
     _recentSales = _orders.watch(_ownerId, limit: 5);
     _summary = _loadLocalSummary();
     _profile = _loadLocalProfile();
-    _coordinateReviewTimer = Timer.periodic(const Duration(seconds: 30), (_) {
-      unawaited(_checkCoordinateApproval());
+    _onlineRetryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      if (_isOfflineMode ||
+          !_hasNetwork ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed)
+        return;
+      _retryAttendanceUploads();
+      if (_serverReachable != true || _hasUnsyncedSales) {
+        unawaited(_refreshAndSync());
+      } else {
+        unawaited(_checkCoordinateApproval());
+      }
     });
     unawaited(_checkConnectivity().then((_) => _initializeScreen()));
     unawaited(_loadQueuedSales());
@@ -160,10 +165,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   Future<void> _initializeScreen() async {
     final offline = await _tokens.isOfflineSession();
-    final backendDisabled = await _tokens.isBackendDisabled();
     if (!mounted) return;
     setState(() {
-      _isOfflineMode = offline || backendDisabled;
+      _isOfflineMode = offline;
     });
     if (!_isOfflineMode && _hasNetwork) await _refreshAndSync();
   }
@@ -177,11 +181,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
-    _coordinateReviewTimer?.cancel();
+    _onlineRetryTimer?.cancel();
     unawaited(_productsRevisionSubscription.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_connectivitySubscription.cancel());
-    unawaited(_backendModeSubscription.cancel());
     super.dispose();
   }
 
@@ -274,17 +277,21 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       setState(() => _hasNetwork = connected);
       if (connected) {
         unawaited(_initializeScreen());
-        unawaited(
-          context
-              .read<AttendanceTrackingService>()
-              .retryPendingUploads()
-              .catchError(
-                (Object error) =>
-                    debugPrint('Attendance upload retry failed: $error'),
-              ),
-        );
+        _retryAttendanceUploads();
       }
     }
+  }
+
+  void _retryAttendanceUploads() {
+    unawaited(
+      context
+          .read<AttendanceTrackingService>()
+          .retryPendingUploads()
+          .catchError(
+            (Object error) =>
+                debugPrint('Attendance upload retry failed: $error'),
+          ),
+    );
   }
 
   Future<void> _loadQueuedSales() async {
@@ -323,8 +330,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     _syncing = true;
     try {
-      if (await _tokens.isOfflineSession() ||
-          await _tokens.isBackendDisabled()) {
+      if (await _tokens.isOfflineSession()) {
         return;
       }
       final queue = await _offlineQueue;
@@ -446,7 +452,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       await _loadQueuedSales();
       return 'LOCAL_ONLY';
     }
-    if (offlineSession || await _tokens.isBackendDisabled()) {
+    if (offlineSession) {
       await _loadQueuedSales();
       return 'PENDING';
     }
@@ -538,8 +544,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     final tokens = _tokens;
     final ownerId = await tokens.userId();
     final queue = await _offlineQueue;
-    if ((await tokens.isOfflineSession() || await tokens.isBackendDisabled()) &&
-        ownerId != null) {
+    if ((await tokens.isOfflineSession()) && ownerId != null) {
       final saved = await queue.localProfile(ownerId);
       if (saved != null) return PromoterProfile.fromJson(saved);
     }
@@ -621,7 +626,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<List<Product>> _refreshProductsFromServer() async {
     try {
       final tokens = _tokens;
-      if (await tokens.isOfflineSession() || await tokens.isBackendDisabled()) {
+      if (await tokens.isOfflineSession()) {
         return await _loadLocalProducts();
       }
       final products = await _api.getProducts();
@@ -842,7 +847,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                                     ),
                                     Text(
                                       _isOfflineMode
-                                          ? 'Offline mode'
+                                          ? 'Access file session'
                                           : !_hasNetwork
                                           ? 'Offline'
                                           : _syncing
@@ -1026,9 +1031,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 _cartQuantities.clear();
               });
               unawaited(_refresh());
-              final offline =
-                  await _tokens.isOfflineSession() ||
-                  await _tokens.isBackendDisabled();
+              final offline = await _tokens.isOfflineSession();
               if (!mounted ||
                   (offline && (status == 'LOCAL_ONLY' || status == 'PENDING')))
                 return;

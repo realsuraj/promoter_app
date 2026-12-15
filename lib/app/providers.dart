@@ -38,7 +38,6 @@ class AppDependencies {
 
   void dispose() {
     unawaited(attendanceTrackingService.stop(stopNative: false));
-    unawaited(tokenStore.dispose());
     unawaited(productsRevision.close());
     unawaited(
       offlineQueue.then((queue) => queue.close()).catchError((Object _) {}),

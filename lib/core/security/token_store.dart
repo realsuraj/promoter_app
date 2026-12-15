@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,7 +6,6 @@ import 'package:uuid/uuid.dart';
 class TokenStore {
   TokenStore(this._storage);
   final FlutterSecureStorage _storage;
-  final _backendModeChanges = StreamController<bool>.broadcast();
 
   static const _accessKey = 'access_token';
   static const _refreshKey = 'refresh_token';
@@ -25,9 +23,6 @@ class TokenStore {
   static const _offlineLocationIdKey = 'offline_location_id';
   static const _offlineLocationNameKey = 'offline_location_name';
   static const _lastLoginNameKey = 'last_login_name';
-  // The previous key was also set by access-file login and could block the
-  // next user from signing in. Only an explicit choice in this session counts.
-  static const _backendDisabledKey = 'session_backend_disabled';
 
   Future<String?> accessToken() => _storage.read(key: _accessKey);
   Future<String?> refreshToken() => _storage.read(key: _refreshKey);
@@ -40,19 +35,6 @@ class TokenStore {
       await _storage.read(key: _offlineSessionKey) == 'true';
   Future<String?> importedAccessId() =>
       _storage.read(key: _importedAccessIdKey);
-  Future<bool> isBackendDisabled() async =>
-      await _storage.read(key: _backendDisabledKey) == 'true';
-  Stream<bool> get backendModeChanges => _backendModeChanges.stream;
-  Future<void> setBackendDisabled(bool disabled) async {
-    if (disabled) {
-      await _storage.write(key: _backendDisabledKey, value: 'true');
-    } else {
-      await _storage.delete(key: _backendDisabledKey);
-    }
-    if (!_backendModeChanges.isClosed) _backendModeChanges.add(disabled);
-  }
-
-  Future<void> dispose() => _backendModeChanges.close();
   Future<void> setLocationConsentGiven() =>
       _storage.write(key: _locationConsentKey, value: 'true');
   Future<DateTime?> punchedInAt() async =>
@@ -148,7 +130,6 @@ class TokenStore {
   }
 
   Future<void> clear() async {
-    await _storage.delete(key: _backendDisabledKey);
     await _storage.delete(key: _accessKey);
     await _storage.delete(key: _refreshKey);
     await _storage.delete(key: _expiresKey);

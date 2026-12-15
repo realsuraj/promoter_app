@@ -33,8 +33,7 @@ class ApiClient {
       ) {
     final backendGuard = InterceptorsWrapper(
       onRequest: (options, handler) async {
-        if (await _tokens.isOfflineSession() ||
-            await _tokens.isBackendDisabled()) {
+        if (await _tokens.isOfflineSession()) {
           handler.reject(
             DioException(
               requestOptions: options,

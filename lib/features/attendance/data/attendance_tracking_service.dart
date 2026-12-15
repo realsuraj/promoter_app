@@ -44,7 +44,6 @@ class AttendanceTrackingService {
   String? _uploadToken;
   int _generation = 0;
   static const _android = MethodChannel('promoter_kiosk/attendance');
-  static const oneMinutePreference = 'presence_one_minute';
   int _sampleIntervalMinutes = 15;
 
   static Future<String?> androidTrackingStatus() async {
@@ -61,8 +60,7 @@ class AttendanceTrackingService {
       _authorizationAge!.elapsed < _authorizationLifetime;
 
   Future<void> retryPendingUploads() async {
-    final offlineMode =
-        await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
+    final offlineMode = await _tokens.isOfflineSession();
     final ownerId = await _tokens.userId();
     if (!offlineMode && ownerId != null) {
       unawaited(_syncPunches(ownerId));
@@ -85,8 +83,7 @@ class AttendanceTrackingService {
       final queue = await _queue;
       var cursor = 0;
       while (await _tokens.userId() == ownerId &&
-          !await _tokens.isOfflineSession() &&
-          !await _tokens.isBackendDisabled()) {
+          !await _tokens.isOfflineSession()) {
         final page = await queue.pendingPunches(ownerId, cursor);
         if (page.isEmpty) return;
         final payload = [
@@ -127,8 +124,7 @@ class AttendanceTrackingService {
       if (saved == true) return;
       var cursor = saved is int ? saved : 0;
       while (await _tokens.userId() == ownerId &&
-          !await _tokens.isOfflineSession() &&
-          !await _tokens.isBackendDisabled()) {
+          !await _tokens.isOfflineSession()) {
         final page = await queue.syncedLocationPage(ownerId, cursor);
         if (page.isEmpty) {
           await queue.saveSnapshot(ownerId, checkpoint, true);
@@ -191,8 +187,7 @@ class AttendanceTrackingService {
   }
 
   Future<({String ownerId, PromoterProfile assigned})> _assignment() async {
-    final offlineMode =
-        await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
+    final offlineMode = await _tokens.isOfflineSession();
     final ownerId = await _tokens.userId();
     if (ownerId == null) throw StateError('Sign in before punching in.');
     if (!offlineMode) {
@@ -231,7 +226,7 @@ class AttendanceTrackingService {
     PromoterProfile requested,
     Position position,
   ) async {
-    if (await _tokens.isOfflineSession() || await _tokens.isBackendDisabled()) {
+    if (await _tokens.isOfflineSession()) {
       throw StateError(
         'Sign in online to send kiosk coordinates for approval.',
       );
@@ -366,8 +361,7 @@ class AttendanceTrackingService {
     _checkingAuthorization = true;
     final generation = _generation;
     try {
-      final offlineMode =
-          await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
+      final offlineMode = await _tokens.isOfflineSession();
       final ownerId = await _tokens.userId();
       if (ownerId == null || !await _tokens.locationConsentGiven()) {
         await _stopPositionStream();
@@ -431,11 +425,7 @@ class AttendanceTrackingService {
       _authorizationAge = Stopwatch()..start();
       _authorizationLifetime = lifetime;
       _trackingProfile = profile;
-      _sampleIntervalMinutes =
-          await (await _queue).readSnapshot(ownerId, oneMinutePreference) ==
-                  true
-              ? 1
-              : profile.presenceIntervalMinutes;
+      _sampleIntervalMinutes = profile.presenceIntervalMinutes;
       if (defaultTargetPlatform != TargetPlatform.android &&
           !await Geolocator.isLocationServiceEnabled()) {
         await _stopPositionStream();
@@ -594,14 +584,12 @@ class AttendanceTrackingService {
         'locationId': profile.locationId,
       };
       await queue.enqueueLocationEvent(ownerId: ownerId, event: event);
-      final offlineMode =
-          await _tokens.isOfflineSession() || await _tokens.isBackendDisabled();
+      final offlineMode = await _tokens.isOfflineSession();
       if (!offlineMode) await _syncPending(ownerId);
     } on DioException {
       // Location evidence already saved locally is retried on the next stream update.
     } catch (_) {
-      if (!await _tokens.isOfflineSession() &&
-          !await _tokens.isBackendDisabled()) {
+      if (!await _tokens.isOfflineSession()) {
         await _reportStatus('LOCATION_UNAVAILABLE');
       }
     } finally {

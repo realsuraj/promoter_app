@@ -15,9 +15,6 @@ import 'package:promoter_kiosk/features/authentication/presentation/login_screen
 
 class _TokenStore extends TokenStore {
   _TokenStore() : super(const FlutterSecureStorage());
-
-  @override
-  Future<bool> isBackendDisabled() async => false;
 }
 
 class _AuthRepository implements AuthRepository {

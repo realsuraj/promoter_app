@@ -16,8 +16,6 @@ class _Tokens extends TokenStore {
   @override
   Future<bool> isOfflineSession() async => offline;
   @override
-  Future<bool> isBackendDisabled() async => false;
-  @override
   Future<String?> userId() async => offline ? 'promoter' : 'online-account';
   @override
   Future<String?> importedAccessId() async => 'grant';
