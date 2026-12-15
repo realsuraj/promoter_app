@@ -114,11 +114,7 @@ class LoackerPage extends StatelessWidget {
               ),
             ),
             Expanded(
-              child: ClipRRect(
-                key: const ValueKey('loacker-content'),
-                borderRadius: const BorderRadius.vertical(
-                  top: Radius.circular(loackerContentRadius),
-                ),
+              child: _ScrollSurface(
                 child: ColoredBox(
                   color: const Color(0xFFFFFCFC),
                   child: Semantics(
@@ -137,6 +133,45 @@ class LoackerPage extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _ScrollSurface extends StatefulWidget {
+  const _ScrollSurface({required this.child});
+
+  final Widget child;
+
+  @override
+  State<_ScrollSurface> createState() => _ScrollSurfaceState();
+}
+
+class _ScrollSurfaceState extends State<_ScrollSurface> {
+  double _radius = loackerContentRadius;
+
+  bool _updateRadius(ScrollMetrics metrics, int depth) {
+    if (depth == 0 && metrics.axis == Axis.vertical) {
+      final offset = metrics.pixels - metrics.minScrollExtent;
+      final radius =
+          (loackerContentRadius - offset)
+              .clamp(0.0, loackerContentRadius)
+              .toDouble();
+      if (radius != _radius) setState(() => _radius = radius);
+    }
+    return false;
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (event) => _updateRadius(event.metrics, event.depth),
+        child: NotificationListener<ScrollNotification>(
+          onNotification: (event) => _updateRadius(event.metrics, event.depth),
+          child: ClipRRect(
+            key: const ValueKey('loacker-content'),
+            borderRadius: BorderRadius.vertical(top: Radius.circular(_radius)),
+            child: widget.child,
+          ),
+        ),
+      );
 }
 
 class LoackerBoxIcon extends StatelessWidget {

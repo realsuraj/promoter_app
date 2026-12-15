@@ -8,7 +8,6 @@ import 'package:go_router/go_router.dart';
 import '../attendance/data/attendance_tracking_service.dart';
 import '../attendance/presentation/location_setup_screen.dart';
 import '../../core/security/token_store.dart';
-import '../../core/widgets/loacker_page.dart';
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
 /// navigator and screen state while the user switches between sections.
@@ -123,92 +122,115 @@ class PromoterBottomBar extends StatelessWidget {
             ),
             child: LayoutBuilder(
               builder: (context, constraints) {
-                const labels = ['Sales', 'History', 'Products', 'Profile'];
-                const icons = [
-                  Icons.shopping_cart_outlined,
-                  Icons.assignment_outlined,
-                  Icons.inventory_2_outlined,
-                  Icons.person_outline,
+                const tabs = [
+                  (
+                    label: 'Sales',
+                    icon: Icons.storefront_outlined,
+                    selectedIcon: Icons.storefront_rounded,
+                  ),
+                  (
+                    label: 'History',
+                    icon: Icons.receipt_long_outlined,
+                    selectedIcon: Icons.receipt_long_rounded,
+                  ),
+                  (
+                    label: 'Products',
+                    icon: Icons.inventory_2_outlined,
+                    selectedIcon: Icons.inventory_2_rounded,
+                  ),
+                  (
+                    label: 'Profile',
+                    icon: Icons.person_outline_rounded,
+                    selectedIcon: Icons.person_rounded,
+                  ),
                 ];
                 final compact = MediaQuery.sizeOf(context).height < 500;
-                final itemWidth = constraints.maxWidth / labels.length;
-                final itemHeight = compact ? 48.0 : 56.0;
+                final fontSize = compact ? 10.0 : 11.0;
+                final labelHeight = MediaQuery.textScalerOf(
+                  context,
+                ).scale(fontSize);
+                final itemWidth = constraints.maxWidth / tabs.length;
+                final pillWidth = itemWidth.clamp(0.0, 50.0).toDouble();
+                final pillHeight = compact ? 25.0 : 29.0;
+                final motion =
+                    MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 240);
 
                 return SizedBox(
-                  height: itemHeight,
+                  height: pillHeight + labelHeight + 13,
                   child: Stack(
                     children: [
-                      // One continuous indicator glides between tabs and
-                      // highlights both the icon and its label.
-                      AnimatedPositioned(
-                        duration: const Duration(milliseconds: 320),
-                        curve: Curves.easeInOutCubic,
-                        left: itemWidth * selectedIndex + 3,
-                        top: 1,
-                        width: itemWidth - 6,
-                        height: itemHeight - 2,
-                        child: DecoratedBox(
+                      AnimatedPositionedDirectional(
+                        duration: motion,
+                        curve: Curves.easeOutCubic,
+                        start:
+                            itemWidth * selectedIndex +
+                            (itemWidth - pillWidth) / 2,
+                        top: 2,
+                        width: pillWidth,
+                        height: pillHeight,
+                        child: const DecoratedBox(
                           decoration: BoxDecoration(
-                            color: loackerBlush,
-                            borderRadius: BorderRadius.circular(18),
+                            color: Color(0xFFFFEEEB),
+                            borderRadius: BorderRadius.all(Radius.circular(16)),
                           ),
                         ),
                       ),
                       Row(
-                        children: List.generate(labels.length, (index) {
+                        children: List.generate(tabs.length, (index) {
+                          final tab = tabs[index];
                           final selected = selectedIndex == index;
+                          final color =
+                              selected
+                                  ? const Color(0xFFB91520)
+                                  : const Color(0xFF525765);
                           return Expanded(
                             child: Semantics(
                               selected: selected,
                               button: true,
-                              label: labels[index],
+                              label: tab.label,
                               child: InkWell(
-                                borderRadius: BorderRadius.circular(18),
+                                borderRadius: BorderRadius.circular(14),
                                 onTap: () => onSelected(index),
-                                child: SizedBox.expand(
-                                  child: Column(
-                                    mainAxisAlignment: MainAxisAlignment.center,
-                                    children: [
-                                      AnimatedScale(
-                                        scale: selected ? 1.08 : 1,
-                                        duration: const Duration(
-                                          milliseconds: 220,
-                                        ),
-                                        curve: Curves.easeOutCubic,
-                                        child:
-                                            selected && index == 2
-                                                ? const LoackerBoxIcon(size: 24)
-                                                : Icon(
-                                                  icons[index],
-                                                  color:
-                                                      selected
-                                                          ? loackerAccent
-                                                          : const Color(
-                                                            0xFF454B62,
-                                                          ),
-                                                  size: compact ? 21 : 24,
-                                                ),
-                                      ),
-                                      const SizedBox(height: 2),
-                                      AnimatedDefaultTextStyle(
-                                        duration: const Duration(
-                                          milliseconds: 220,
-                                        ),
-                                        curve: Curves.easeOutCubic,
-                                        style: TextStyle(
-                                          color:
+                                child: ExcludeSemantics(
+                                  child: Padding(
+                                    padding: const EdgeInsets.only(top: 2),
+                                    child: Column(
+                                      children: [
+                                        SizedBox(
+                                          height: pillHeight,
+                                          child: Center(
+                                            child: Icon(
                                               selected
-                                                  ? loackerAccent
-                                                  : loackerPageInk,
-                                          fontSize: compact ? 11 : 12,
-                                          fontWeight:
-                                              selected
-                                                  ? FontWeight.w700
-                                                  : FontWeight.w500,
+                                                  ? tab.selectedIcon
+                                                  : tab.icon,
+                                              color: color,
+                                              size: compact ? 19 : 22,
+                                            ),
+                                          ),
                                         ),
-                                        child: Text(labels[index]),
-                                      ),
-                                    ],
+                                        const SizedBox(height: 4),
+                                        AnimatedDefaultTextStyle(
+                                          duration: motion,
+                                          curve: Curves.easeOutCubic,
+                                          style: TextStyle(
+                                            color: color,
+                                            fontSize: fontSize,
+                                            height: 1.1,
+                                            fontWeight:
+                                                selected
+                                                    ? FontWeight.w700
+                                                    : FontWeight.w500,
+                                          ),
+                                          child: Text(
+                                            tab.label,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
                                   ),
                                 ),
                               ),
