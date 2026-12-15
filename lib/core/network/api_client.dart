@@ -261,9 +261,9 @@ class ApiClient {
     );
   }
 
-  Future<List<String>> syncPunchOuts(List<Map<String, Object?>> punches) async {
+  Future<List<String>> syncPunches(List<Map<String, Object?>> punches) async {
     final response = await _dio.post<List<dynamic>>(
-      '/promoter/punch-outs',
+      '/promoter/punches',
       data: {'punches': punches},
     );
     return response.data?.whereType<String>().toList() ?? const [];

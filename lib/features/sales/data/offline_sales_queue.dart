@@ -149,7 +149,7 @@ class OfflineSalesQueue {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 16,
+      version: 17,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onCreate: (db, version) async {
         await db.execute('''
@@ -439,26 +439,33 @@ class OfflineSalesQueue {
         orderBy: 'checked_in_at DESC',
       );
 
-  Future<List<Map<String, Object?>>> pendingPunchOuts(
+  Future<List<Map<String, Object?>>> pendingPunches(
     String ownerId,
     int afterRow,
   ) => _database.rawQuery(
     '''
         SELECT rowid AS local_row_id, presence_id, location_id, access_id, checked_in_at, checked_out_at
-        FROM local_presence WHERE owner_id=? AND rowid>? AND checked_out_at>checked_in_at AND checkout_synced=0
+        FROM local_presence WHERE owner_id=? AND rowid>?
+          AND (checked_out_at IS NULL OR checked_out_at>checked_in_at)
+          AND (checkin_synced=0 OR (checked_out_at IS NOT NULL AND checkout_synced=0))
         ORDER BY rowid LIMIT 100
       ''',
     [ownerId, afterRow],
   );
 
-  Future<void> markPunchOutsSynced(String ownerId, Iterable<String> ids) async {
+  Future<void> markPunchesSynced(
+    String ownerId,
+    Map<String, String?> punches,
+  ) async {
     final batch = _database.batch();
-    for (final id in ids) {
-      batch.update(
-        'local_presence',
-        {'checkout_synced': 1},
-        where: 'owner_id=? AND presence_id=?',
-        whereArgs: [ownerId, id],
+    for (final entry in punches.entries) {
+      batch.rawUpdate(
+        '''
+        UPDATE local_presence SET checkin_synced=1,
+          checkout_synced=CASE WHEN checked_out_at=? THEN 1 ELSE checkout_synced END
+        WHERE owner_id=? AND presence_id=?
+      ''',
+        [entry.value, ownerId, entry.key],
       );
     }
     await batch.commit(noResult: true);
@@ -1312,6 +1319,7 @@ class OfflineSalesQueue {
       presence_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, access_id TEXT,
       location_id TEXT NOT NULL, location_name TEXT NOT NULL,
       checked_in_at TEXT NOT NULL, checked_out_at TEXT, attendance_day_id TEXT,
+      checkin_synced INTEGER NOT NULL DEFAULT 0,
       checkout_synced INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY(owner_id,attendance_day_id) REFERENCES attendance_days(owner_id,id)
     )''');
@@ -1333,9 +1341,16 @@ class OfflineSalesQueue {
         SELECT presence_id,owner_id,access_id,location_id,location_name,checked_in_at,checked_out_at$dayColumn
         FROM local_presence_legacy''');
       await db.execute('DROP TABLE local_presence_legacy');
-    } else if (!columns.any((column) => column['name'] == 'checkout_synced')) {
+    } else {
+      for (final field in ['checkout_synced', 'checkin_synced']) {
+        if (!columns.any((column) => column['name'] == field)) {
+          await db.execute(
+            'ALTER TABLE local_presence ADD COLUMN $field INTEGER NOT NULL DEFAULT 0',
+          );
+        }
+      }
       await db.execute(
-        'ALTER TABLE local_presence ADD COLUMN checkout_synced INTEGER NOT NULL DEFAULT 0',
+        'UPDATE local_presence SET checkin_synced=1 WHERE checkout_synced=1 AND checkin_synced=0',
       );
     }
     await db.execute(
