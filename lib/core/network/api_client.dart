@@ -168,6 +168,18 @@ class ApiClient {
     return PromoterProfile.fromJson(response.data!);
   }
 
+  Future<PromoterProfile> updatePromoterProfile({
+    required String fullName,
+    required String mobile,
+    required String email,
+  }) async {
+    final response = await _dio.patch<Map<String, dynamic>>(
+      '/promoter/profile',
+      data: {'fullName': fullName, 'mobile': mobile, 'email': email},
+    );
+    return PromoterProfile.fromJson(response.data!);
+  }
+
   Future<void> requestKioskCoordinates({
     required String promoterId,
     required String locationId,
@@ -240,6 +252,21 @@ class ApiClient {
       '/promoter/location-status',
       data: {'status': status},
     );
+  }
+
+  Future<void> syncLocationPunchTimes(List<Map<String, Object?>> events) async {
+    await _dio.post<void>(
+      '/promoter/location-events/punch-times',
+      data: {'events': events},
+    );
+  }
+
+  Future<List<String>> syncPunchOuts(List<Map<String, Object?>> punches) async {
+    final response = await _dio.post<List<dynamic>>(
+      '/promoter/punch-outs',
+      data: {'punches': punches},
+    );
+    return response.data?.whereType<String>().toList() ?? const [];
   }
 
   Future<void> recordSale({

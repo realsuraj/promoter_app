@@ -149,7 +149,7 @@ class OfflineSalesQueue {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 15,
+      version: 16,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onCreate: (db, version) async {
         await db.execute('''
@@ -439,6 +439,31 @@ class OfflineSalesQueue {
         orderBy: 'checked_in_at DESC',
       );
 
+  Future<List<Map<String, Object?>>> pendingPunchOuts(
+    String ownerId,
+    int afterRow,
+  ) => _database.rawQuery(
+    '''
+        SELECT rowid AS local_row_id, presence_id, location_id, access_id, checked_in_at, checked_out_at
+        FROM local_presence WHERE owner_id=? AND rowid>? AND checked_out_at>checked_in_at AND checkout_synced=0
+        ORDER BY rowid LIMIT 100
+      ''',
+    [ownerId, afterRow],
+  );
+
+  Future<void> markPunchOutsSynced(String ownerId, Iterable<String> ids) async {
+    final batch = _database.batch();
+    for (final id in ids) {
+      batch.update(
+        'local_presence',
+        {'checkout_synced': 1},
+        where: 'owner_id=? AND presence_id=?',
+        whereArgs: [ownerId, id],
+      );
+    }
+    await batch.commit(noResult: true);
+  }
+
   Future<List<Map<String, Object?>>> attendanceDays(String ownerId) => _database
       .query('attendance_days', where: 'owner_id = ?', whereArgs: [ownerId]);
 
@@ -641,6 +666,27 @@ class OfflineSalesQueue {
       limit: limit,
     );
     return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
+  }
+
+  Future<List<({int rowId, QueuedLocationEvent fix})>> syncedLocationPage(
+    String ownerId,
+    int afterRow,
+  ) async {
+    final rows = await _database.rawQuery(
+      '''
+      SELECT rowid AS local_row_id, * FROM queued_location_events
+      WHERE owner_id = ? AND status = 'SYNCED' AND rowid > ?
+      ORDER BY rowid LIMIT 100
+    ''',
+      [ownerId, afterRow],
+    );
+    return [
+      for (final row in rows)
+        (
+          rowId: row['local_row_id']! as int,
+          fix: QueuedLocationEvent.fromRow(row),
+        ),
+    ];
   }
 
   Future<void> markLocationEventsProcessed(
@@ -1266,6 +1312,7 @@ class OfflineSalesQueue {
       presence_id TEXT PRIMARY KEY, owner_id TEXT NOT NULL, access_id TEXT,
       location_id TEXT NOT NULL, location_name TEXT NOT NULL,
       checked_in_at TEXT NOT NULL, checked_out_at TEXT, attendance_day_id TEXT,
+      checkout_synced INTEGER NOT NULL DEFAULT 0,
       FOREIGN KEY(owner_id,attendance_day_id) REFERENCES attendance_days(owner_id,id)
     )''');
     final columns = await db.rawQuery('PRAGMA table_info(local_presence)');
@@ -1286,6 +1333,10 @@ class OfflineSalesQueue {
         SELECT presence_id,owner_id,access_id,location_id,location_name,checked_in_at,checked_out_at$dayColumn
         FROM local_presence_legacy''');
       await db.execute('DROP TABLE local_presence_legacy');
+    } else if (!columns.any((column) => column['name'] == 'checkout_synced')) {
+      await db.execute(
+        'ALTER TABLE local_presence ADD COLUMN checkout_synced INTEGER NOT NULL DEFAULT 0',
+      );
     }
     await db.execute(
       '''CREATE UNIQUE INDEX IF NOT EXISTS local_presence_open_idx

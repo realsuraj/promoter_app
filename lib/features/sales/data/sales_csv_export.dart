@@ -197,7 +197,7 @@ class SalesCsvExport {
             'presence_status': timeline.dailyStatus(
               verified,
               samples.isNotEmpty,
-              timeline.reportedMinutes(punches[id] ?? [], now),
+              punches[id]?.isNotEmpty ?? false,
               now,
             ),
           },

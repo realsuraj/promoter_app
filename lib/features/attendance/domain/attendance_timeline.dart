@@ -4,7 +4,6 @@ typedef AttendanceInterval =
       DateTime to,
       String status,
       int creditedMinutes,
-      int unverifiedMinutes,
       List<AttendanceFix> fixes,
     });
 
@@ -15,8 +14,6 @@ typedef AttendanceFix =
       Map<String, Object?> event,
       String? serverStatus,
     });
-
-enum _OvertimeCredit { none, verified, unverified }
 
 class AttendanceTimeline {
   AttendanceTimeline(Map<String, Object?> day)
@@ -57,7 +54,11 @@ class AttendanceTimeline {
     return registered != null && !registered.isAfter(time) ? raw : null;
   }
 
-  List<AttendanceInterval> intervals(List<AttendanceFix> fixes, DateTime now) {
+  List<AttendanceInterval> intervals(
+    List<AttendanceFix> fixes,
+    DateTime now, {
+    double? radius,
+  }) {
     final bySlot = <int, List<AttendanceFix>>{};
     for (final fix in fixes) {
       final index = slotIndex(fix.capturedAt);
@@ -69,27 +70,17 @@ class AttendanceTimeline {
     }
     final step = Duration(minutes: minutes);
     final rows = <AttendanceInterval>[];
-    for (var from = start; from.isBefore(end); from = from.add(step)) {
+    for (final index in bySlot.keys.toList()..sort()) {
+      final from = start.add(step * index);
       final to = _earlier(from.add(step), end);
-      final samples = bySlot[rows.length] ?? <AttendanceFix>[];
-      samples.sort(_compareFixes);
-      final status =
-          samples.isEmpty
-              ? now.isBefore(from)
-                  ? 'PENDING'
-                  : now.isBefore(to)
-                  ? 'AWAITING_SAMPLE'
-                  : 'MISSING'
-              : fixStatus(samples.last);
+      final samples = bySlot[index]!..sort(_compareFixes);
+      final status = _slotStatus(samples.last, radius);
       rows.add((
         from: from,
         to: to,
         status: status,
         creditedMinutes:
-            status == 'WITHIN_GEOFENCE'
-                ? _earlier(now, to).difference(from).inMinutes
-                : 0,
-        unverifiedMinutes: 0,
+            status == 'WITHIN_GEOFENCE' ? to.difference(from).inMinutes : 0,
         fixes: samples,
       ));
     }
@@ -131,12 +122,12 @@ class AttendanceTimeline {
       final to = from.add(step);
       final samples = bySlot[from]!..sort(_compareFixes);
       final latest = samples.last;
-      final type = _overtimeCredit(latest, radius);
+      final status = _slotStatus(latest, radius);
       var credit = 0;
-      if (type != _OvertimeCredit.none) {
+      if (status == 'WITHIN_GEOFENCE') {
         var first = samples.length - 1;
         while (first > 0 &&
-            _overtimeCredit(samples[first - 1], radius) == type) {
+            _slotStatus(samples[first - 1], radius) == 'WITHIN_GEOFENCE') {
           first--;
         }
         final firstFix = samples[first].capturedAt;
@@ -161,69 +152,60 @@ class AttendanceTimeline {
       rows.add((
         from: from,
         to: to,
-        status: fixStatus(latest),
-        creditedMinutes: type == _OvertimeCredit.verified ? credit : 0,
-        unverifiedMinutes: type == _OvertimeCredit.unverified ? credit : 0,
+        status: status,
+        creditedMinutes: credit,
         fixes: samples,
       ));
     }
     return rows;
   }
 
-  _OvertimeCredit _overtimeCredit(AttendanceFix fix, double radius) {
-    if (fix.event['locationId'] != locationId ||
-        fix.event['mockLocation'] == true) {
-      return _OvertimeCredit.none;
-    }
-    final status = fixStatus(fix);
-    if (status == 'WITHIN_GEOFENCE') return _OvertimeCredit.verified;
-    if (status == 'IMPORTED_UNVERIFIED') return _OvertimeCredit.unverified;
-    final distance = fix.event['distanceMeters'];
-    final accuracy = fix.event['accuracyMeters'];
-    if ((status == 'DEVICE_KIOSK_REPORTED' ||
-            status == 'OUTSIDE_SHIFT' ||
-            status == 'AWAITING_VERIFICATION') &&
-        distance is num &&
-        distance <= radius &&
-        accuracy is num &&
-        accuracy <= radius) {
-      return _OvertimeCredit.unverified;
-    }
-    return _OvertimeCredit.none;
-  }
+  String _slotStatus(AttendanceFix fix, double? radius) =>
+      fix.event['locationId'] != null && fix.event['locationId'] != locationId
+          ? 'LOCATION_ASSIGNMENT_CHANGED'
+          : fixStatus(fix, radius: radius);
 
   static int _compareFixes(AttendanceFix a, AttendanceFix b) {
     final time = a.capturedAt.compareTo(b.capturedAt);
     return time == 0 ? a.id.compareTo(b.id) : time;
   }
 
-  static String fixStatus(AttendanceFix fix) {
+  static String fixStatus(AttendanceFix fix, {double? radius}) {
     if (fix.event['mockLocation'] == true) return 'MOCK_LOCATION';
     if (fix.event['targetLocation'] is Map &&
         (fix.serverStatus == null ||
             fix.serverStatus == 'LOCATION_UNCONFIGURED')) {
       return 'DEVICE_KIOSK_REPORTED';
     }
-    if (fix.serverStatus case final status?) return status;
+    final status = fix.serverStatus;
+    if (status == 'IMPORTED_UNVERIFIED') return 'WITHIN_GEOFENCE';
+    if (status == 'LOW_ACCURACY' || status == 'OUTSIDE_SHIFT') {
+      final distance = fix.event['distanceMeters'];
+      if (distance is num && radius != null) {
+        return distance <= radius ? 'WITHIN_GEOFENCE' : 'OUTSIDE_GEOFENCE';
+      }
+    } else if (status != null) {
+      return status;
+    }
     return switch (fix.event['presenceStatus']) {
-      'IN' => 'AWAITING_VERIFICATION',
+      'IN' => 'WITHIN_GEOFENCE',
       'OUT' => 'OUTSIDE_GEOFENCE',
-      _ => 'LOCATION_UNCONFIGURED',
+      _ => status == null ? 'LOCATION_UNCONFIGURED' : 'GPS_RECORDED',
     };
   }
 
   String dailyStatus(
-    int verified,
+    int recorded,
     bool hasFixes,
-    int reportedMinutes,
+    bool hasPunches,
     DateTime now,
   ) {
-    if (verified >= target) return 'FULL_DAY';
-    if (verified * 2 >= target) return 'HALF_DAY';
-    if (verified > 0) return 'PARTIAL';
-    if (reportedMinutes > 0) return 'REPORTED_UNVERIFIED';
-    if (hasFixes) return 'UNVERIFIED';
-    return now.isBefore(end) ? 'NOT_STARTED' : 'NO_VERIFIED_PRESENCE';
+    if (target > 0 && recorded >= target) return 'FULL_DAY';
+    if (target > 0 && recorded * 2 >= target) return 'HALF_DAY';
+    if (recorded > 0) return 'PARTIAL';
+    if (hasPunches) return 'PUNCH_RECORDED';
+    if (hasFixes) return 'GPS_RECORDED';
+    return now.isBefore(end) ? 'NOT_STARTED' : 'NO_RECORDED_PRESENCE';
   }
 
   int reportedMinutes(List<Map<String, Object?>> punches, DateTime now) {
@@ -253,22 +235,18 @@ class AttendanceTimeline {
     'FULL_DAY' => 'Full day',
     'HALF_DAY' => 'Half day',
     'PARTIAL' => 'Partial',
-    'REPORTED_UNVERIFIED' => 'Reported, awaiting GPS',
-    'UNVERIFIED' => 'Unverified',
+    'PUNCH_RECORDED' || 'REPORTED_UNVERIFIED' => 'Punch recorded',
+    'GPS_RECORDED' || 'UNVERIFIED' || 'LOW_ACCURACY' => 'GPS recorded',
     'NOT_STARTED' => 'Not started',
-    'NO_VERIFIED_PRESENCE' => 'No verified presence',
+    'NO_RECORDED_PRESENCE' || 'NO_VERIFIED_PRESENCE' => 'No recorded presence',
     'WITHIN_GEOFENCE' => 'Present at kiosk',
     'OUTSIDE_GEOFENCE' => 'Outside kiosk',
-    'LOW_ACCURACY' => 'Low GPS accuracy',
     'MOCK_LOCATION' => 'Mock location',
     'LOCATION_UNCONFIGURED' => 'Kiosk coordinates missing',
     'OUTSIDE_SHIFT' => 'Outside shift',
-    'IMPORTED_UNVERIFIED' => 'Unverified import',
-    'DEVICE_KIOSK_REPORTED' => 'Device kiosk coordinates · unverified',
-    'MISSING' => 'No sample received',
-    'PENDING' => 'Upcoming',
-    'AWAITING_SAMPLE' => 'Awaiting sample',
-    'AWAITING_VERIFICATION' => 'Awaiting verification',
+    'IMPORTED_UNVERIFIED' => 'Present at kiosk',
+    'DEVICE_KIOSK_REPORTED' => 'Kiosk coordinates reported',
+    'LOCATION_ASSIGNMENT_CHANGED' => 'Kiosk assignment changed',
     _ => status.replaceAll('_', ' '),
   };
 }

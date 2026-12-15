@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
+import '../../../core/widgets/shimmer_loading.dart';
 import '../../authentication/presentation/import_access_file_flow.dart';
 import '../data/offline_sales_queue.dart';
 import 'products_revision.dart';
@@ -92,8 +93,19 @@ class _ProductsScreenState extends State<ProductsScreen> {
           return const Center(
             child: Text('Assigned products could not be opened.'),
           );
-        if (!snapshot.hasData)
-          return const Center(child: CircularProgressIndicator());
+        if (!snapshot.hasData) {
+          return ListView(
+            padding: loackerPagePadding,
+            children: const [
+              ShimmerLoading(
+                label: 'Loading catalog',
+                child: ShimmerBar(height: 100, radius: 17),
+              ),
+              SizedBox(height: 18),
+              ShimmerCardRows(label: 'Loading products', count: 4),
+            ],
+          );
+        }
         return RefreshIndicator(
           onRefresh: () async {
             setState(() {

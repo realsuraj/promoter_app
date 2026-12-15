@@ -25,7 +25,7 @@ void main() {
   });
 
   test(
-    'overtime groups GPS samples and respects unverified evidence and checkout',
+    'overtime groups GPS samples and respects the assigned kiosk and checkout',
     () {
       final now = DateTime.utc(2026, 12, 11, 19);
       final fixes = [
@@ -50,7 +50,6 @@ void main() {
         radius: 100,
       );
       expect(overtime.map((slot) => slot.creditedMinutes), [10, 11, 0, 0, 0]);
-      expect(overtime.map((slot) => slot.unverifiedMinutes), [0, 0, 0, 4, 0]);
       expect(overtime[1].fixes, hasLength(2));
       expect(overtime[3].to, DateTime.utc(2026, 12, 11, 18, 15));
       expect(

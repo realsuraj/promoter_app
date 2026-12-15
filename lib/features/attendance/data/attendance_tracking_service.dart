@@ -34,6 +34,8 @@ class AttendanceTrackingService {
   StreamSubscription<Position>? _positionSubscription;
   bool _checkingAuthorization = false;
   bool _recordingPosition = false;
+  bool _syncingSavedPunchTimes = false;
+  bool _syncingPunchOuts = false;
   Stopwatch? _authorizationAge;
   Duration _authorizationLifetime = Duration.zero;
   PromoterProfile? _trackingProfile;
@@ -67,6 +69,84 @@ class AttendanceTrackingService {
       } on DioException {
         // Keep queued samples for the next online opportunity.
       }
+      unawaited(_syncSavedPunchTimes(ownerId));
+      unawaited(_syncPunchOuts(ownerId));
+    }
+  }
+
+  Future<void> _syncPunchOuts(String ownerId) async {
+    if (_syncingPunchOuts) return;
+    _syncingPunchOuts = true;
+    try {
+      final queue = await _queue;
+      var cursor = 0;
+      while (await _tokens.userId() == ownerId &&
+          !await _tokens.isOfflineSession() &&
+          !await _tokens.isBackendDisabled()) {
+        final page = await queue.pendingPunchOuts(ownerId, cursor);
+        if (page.isEmpty) return;
+        final payload = [
+          for (final punch in page)
+            {
+              'presenceId': punch['presence_id'],
+              'locationId': punch['location_id'],
+              'accessId': punch['access_id'],
+              'checkedInAt': punch['checked_in_at'],
+              'checkedOutAt': punch['checked_out_at'],
+            },
+        ];
+        final saved = await _api.syncPunchOuts(payload);
+        final sent = payload.map((punch) => punch['presenceId']).toSet();
+        await queue.markPunchOutsSynced(ownerId, saved.where(sent.contains));
+        cursor = page.last['local_row_id']! as int;
+      }
+    } catch (error) {
+      debugPrint('Saved punch-outs could not sync: ${error.runtimeType}');
+    } finally {
+      _syncingPunchOuts = false;
+    }
+  }
+
+  Future<void> _syncSavedPunchTimes(String ownerId) async {
+    if (_syncingSavedPunchTimes) return;
+    _syncingSavedPunchTimes = true;
+    const checkpoint = 'saved_punch_times_sync_v1';
+    try {
+      final queue = await _queue;
+      final saved = await queue.readSnapshot(ownerId, checkpoint);
+      if (saved == true) return;
+      var cursor = saved is int ? saved : 0;
+      while (await _tokens.userId() == ownerId &&
+          !await _tokens.isOfflineSession() &&
+          !await _tokens.isBackendDisabled()) {
+        final page = await queue.syncedLocationPage(ownerId, cursor);
+        if (page.isEmpty) {
+          await queue.saveSnapshot(ownerId, checkpoint, true);
+          return;
+        }
+        final payload = <Map<String, Object?>>[
+          for (final row in page)
+            if (row.fix.event['punchedAt'] is String &&
+                row.fix.event['deviceId'] is String &&
+                row.fix.event['sequence'] is int)
+              {
+                'eventId': row.fix.eventId,
+                'deviceId': row.fix.event['deviceId'],
+                'sequence': row.fix.event['sequence'],
+                'punchedAt': row.fix.event['punchedAt'],
+              },
+        ];
+        if (payload.isNotEmpty) await _api.syncLocationPunchTimes(payload);
+        cursor = page.last.rowId;
+        await queue.saveSnapshot(ownerId, checkpoint, cursor);
+      }
+    } catch (error) {
+      // Retry from the last acknowledged page on the next online opportunity.
+      debugPrint(
+        'Saved attendance punch times could not sync: ${error.runtimeType}',
+      );
+    } finally {
+      _syncingSavedPunchTimes = false;
     }
   }
 
@@ -215,6 +295,7 @@ class AttendanceTrackingService {
         previous,
         at: previousEnd ?? DateTime.parse(record['checked_in_at']! as String),
       );
+      unawaited(_syncPunchOuts(ownerId));
     }
     final presenceId = const Uuid().v4();
     await queue.saveProfile(ownerId, assigned.toJson());
@@ -243,13 +324,15 @@ class AttendanceTrackingService {
   }
 
   Future<void> punchOut() async {
+    final checkedOutAt = DateTime.now().toUtc();
     try {
       await stop();
       final ownerId = await _tokens.userId();
       final presenceId = await _tokens.punchedPresenceId();
       if (ownerId != null && presenceId != null) {
         try {
-          await (await _queue).checkOut(ownerId, presenceId);
+          await (await _queue).checkOut(ownerId, presenceId, at: checkedOutAt);
+          unawaited(_syncPunchOuts(ownerId));
         } catch (_) {
           // The local presence may already have been closed on this device.
         }

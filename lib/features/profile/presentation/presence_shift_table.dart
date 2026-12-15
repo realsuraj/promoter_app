@@ -185,7 +185,7 @@ class _ShiftTileState extends State<_ShiftTile> {
                   final fix = fixes[index];
                   return ListTile(
                     title: Text(
-                      '${_time(fix.capturedAt)} · ${AttendanceTimeline.label(AttendanceTimeline.fixStatus(fix))}',
+                      '${_time(fix.capturedAt)} · ${AttendanceTimeline.label(AttendanceTimeline.fixStatus(fix, radius: widget.radius))}',
                     ),
                     subtitle: Text(
                       '${_coordinates(fix)}\nAccuracy ${_meters(fix.event['accuracyMeters'])} · Distance ${_meters(fix.event['distanceMeters'])}\n'
@@ -241,8 +241,9 @@ class _ShiftTileState extends State<_ShiftTile> {
           _savedFix(sample, at),
     ];
     final intervals =
-        timeline?.intervals(samples, widget.now) ?? <AttendanceInterval>[];
-    final verified = intervals.fold(
+        timeline?.intervals(samples, widget.now, radius: widget.radius) ??
+        <AttendanceInterval>[];
+    final recorded = intervals.fold(
       0,
       (total, slot) => total + slot.creditedMinutes,
     );
@@ -256,54 +257,41 @@ class _ShiftTileState extends State<_ShiftTile> {
         <AttendanceInterval>[];
     final overtimeMinutes = overtime.fold(
       0,
-      (total, slot) => total + slot.creditedMinutes + slot.unverifiedMinutes,
+      (total, slot) => total + slot.creditedMinutes,
     );
-    final unverifiedOvertime = overtime.fold(
-      0,
-      (total, slot) => total + slot.unverifiedMinutes,
-    );
-    final displayed =
-        [
-          for (final slot in overtime) (slot: slot, overtime: true),
-          for (final slot in intervals) (slot: slot, overtime: false),
-        ].expand((row) {
-          final fixes = row.slot.fixes;
-          if (fixes.isEmpty) {
-            return [
-              (
-                slot: row.slot,
-                overtime: row.overtime,
-                fix: null,
-                showsCount: true,
+    final displayed = [
+      for (final slot in overtime) (slot: slot, overtime: true),
+      for (final slot in intervals) (slot: slot, overtime: false),
+    ]..sort((a, b) => a.slot.from.compareTo(b.slot.from));
+    final savedRows =
+        displayed
+            .expand(
+              (row) => row.slot.fixes.map(
+                (fix) => (
+                  slot: row.slot,
+                  overtime: row.overtime,
+                  fix: fix,
+                  showsCount: fix.id == row.slot.fixes.last.id,
+                ),
               ),
-            ];
-          }
-          return fixes.map(
-            (fix) => (
-              slot: row.slot,
-              overtime: row.overtime,
-              fix: fix,
-              showsCount: fix.id == fixes.last.id,
-            ),
-          );
-        }).toList();
-    final reported = timeline?.reportedMinutes(shift.punches, widget.now) ?? 0;
+            )
+            .toList();
     final summary =
         timeline == null
             ? ''
             : AttendanceTimeline.label(
                   timeline.dailyStatus(
-                    verified,
+                    recorded,
                     samples.isNotEmpty,
-                    reported,
+                    shift.punches.isNotEmpty,
                     widget.now,
                   ),
                 ) +
                 ' · ' +
-                _duration(Duration(minutes: verified)) +
+                _duration(Duration(minutes: recorded)) +
                 ' / ' +
                 _duration(Duration(minutes: timeline.target)) +
-                ' verified\n';
+                ' recorded\n';
     final date = DateFormat('dd MMM yyyy').format(DateTime.parse(shift.date));
 
     return Card(
@@ -321,11 +309,6 @@ class _ShiftTileState extends State<_ShiftTile> {
                     style: Theme.of(context).textTheme.labelSmall,
                   ),
                   Text(_duration(Duration(minutes: overtimeMinutes))),
-                  if (unverifiedOvertime > 0)
-                    Text(
-                      '${_duration(Duration(minutes: unverifiedOvertime))} unverified',
-                      style: Theme.of(context).textTheme.labelSmall,
-                    ),
                 ],
               ),
           ],
@@ -351,68 +334,68 @@ class _ShiftTileState extends State<_ShiftTile> {
                 'GPS every ${timeline.minutes} min · ${timeline.timezone}',
               ),
             ),
-            SingleChildScrollView(
-              scrollDirection: Axis.horizontal,
-              child: DataTable(
-                columnSpacing: 12,
-                horizontalMargin: 12,
-                columns: const [
-                  DataColumn(label: Text('Interval')),
-                  DataColumn(label: Text('GPS time')),
-                  DataColumn(label: Text('Presence')),
-                  DataColumn(label: Text('Coordinates')),
-                  DataColumn(label: Text('Accuracy')),
-                  DataColumn(label: Text('Distance')),
-                  DataColumn(label: Text('Counted')),
-                  DataColumn(label: Text('Evidence')),
-                ],
-                rows:
-                    displayed.take(_limit).map((row) {
-                      final slot = row.slot;
-                      final fix = row.fix;
-                      final counted =
-                          !row.showsCount
-                              ? '—'
-                              : slot.unverifiedMinutes > 0
-                              ? '${slot.unverifiedMinutes} min (unverified)'
-                              : '${slot.creditedMinutes} min';
-                      return DataRow(
-                        cells: [
-                          DataCell(
-                            Text(
-                              '${row.overtime ? 'OT ' : ''}${_time(slot.from)}–${_time(slot.to)}',
-                            ),
-                          ),
-                          DataCell(
-                            Text(fix == null ? '—' : _time(fix.capturedAt)),
-                          ),
-                          DataCell(
-                            Text(
-                              AttendanceTimeline.label(
-                                fix == null
-                                    ? slot.status
-                                    : AttendanceTimeline.fixStatus(fix),
+            if (savedRows.isEmpty)
+              const Text('No GPS fixes saved for this work date.'),
+            if (savedRows.isNotEmpty)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: DataTable(
+                  columnSpacing: 12,
+                  horizontalMargin: 12,
+                  columns: const [
+                    DataColumn(label: Text('Interval')),
+                    DataColumn(label: Text('GPS time')),
+                    DataColumn(label: Text('Presence')),
+                    DataColumn(label: Text('Coordinates')),
+                    DataColumn(label: Text('Distance')),
+                    DataColumn(label: Text('Counted')),
+                    DataColumn(label: Text('Evidence')),
+                  ],
+                  rows:
+                      savedRows.take(_limit).map((row) {
+                        final slot = row.slot;
+                        final fix = row.fix;
+                        final counted =
+                            !row.showsCount
+                                ? '—'
+                                : '${slot.creditedMinutes} min';
+                        return DataRow(
+                          cells: [
+                            DataCell(
+                              Text(
+                                '${row.overtime ? 'OT ' : ''}${_time(slot.from)}–${_time(slot.to)}',
                               ),
                             ),
-                          ),
-                          DataCell(Text(_coordinates(fix))),
-                          DataCell(Text(_meters(fix?.event['accuracyMeters']))),
-                          DataCell(Text(_meters(fix?.event['distanceMeters']))),
-                          DataCell(Text(counted)),
-                          DataCell(
-                            fix == null
-                                ? const Text('—')
-                                : TextButton(
-                                  onPressed: () => _showFixes(context, [fix]),
-                                  child: Text(_evidenceLabel(fix)),
+                            DataCell(Text(_time(fix.capturedAt))),
+                            DataCell(
+                              Text(
+                                AttendanceTimeline.label(
+                                  row.showsCount
+                                      ? slot.status
+                                      : AttendanceTimeline.fixStatus(
+                                        fix,
+                                        radius: widget.radius,
+                                      ),
                                 ),
-                          ),
-                        ],
-                      );
-                    }).toList(),
+                              ),
+                            ),
+                            DataCell(Text(_coordinates(fix))),
+                            DataCell(
+                              Text(_meters(fix.event['distanceMeters'])),
+                            ),
+                            DataCell(Text(counted)),
+                            DataCell(
+                              TextButton(
+                                onPressed: () => _showFixes(context, [fix]),
+                                child: Text(_evidenceLabel(fix)),
+                              ),
+                            ),
+                          ],
+                        );
+                      }).toList(),
+                ),
               ),
-            ),
-            if (_limit < displayed.length)
+            if (_limit < savedRows.length)
               TextButton(
                 onPressed: () => setState(() => _limit += 30),
                 child: const Text('Show more rows'),

@@ -9,10 +9,56 @@ import '../../../core/security/token_store.dart';
 import '../../sales/domain/promoter_models.dart';
 import '../data/attendance_tracking_service.dart';
 
+Future<void> showAssignedKioskCoordinates(
+  BuildContext context,
+  PromoterProfile profile,
+) async {
+  final latitude = profile.latitude;
+  final longitude = profile.longitude;
+  if (!PromoterProfile.validCoordinates(latitude, longitude)) return;
+
+  await showDialog<void>(
+    context: context,
+    builder:
+        (dialogContext) => AlertDialog(
+          title: const Text('Kiosk location set by admin'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (profile.locationName case final name?) ...[
+                Text(name, style: Theme.of(dialogContext).textTheme.titleSmall),
+                const SizedBox(height: 8),
+              ],
+              SelectableText(
+                'Latitude: ${latitude!.toStringAsFixed(6)}\n'
+                'Longitude: ${longitude!.toStringAsFixed(6)}',
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Please contact your admin to change the location target.',
+              ),
+            ],
+          ),
+          scrollable: true,
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(dialogContext).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+  );
+}
+
 Future<bool> promptForKioskCoordinates(
   BuildContext context,
   PromoterProfile profile,
 ) async {
+  if (profile.hasAssignedKioskCoordinates) {
+    await showAssignedKioskCoordinates(context, profile);
+    return false;
+  }
   if (profile.coordinateRequestStatus == 'PENDING') {
     _showMessage(
       context,
@@ -48,6 +94,10 @@ Future<bool> requestKioskCoordinates(
   BuildContext context,
   PromoterProfile profile,
 ) async {
+  if (profile.hasAssignedKioskCoordinates) {
+    await showAssignedKioskCoordinates(context, profile);
+    return false;
+  }
   final tokens = context.read<TokenStore>();
   final attendance = context.read<AttendanceTrackingService>();
   try {

@@ -61,6 +61,10 @@ class PromoterProfile {
       latitude.abs() <= 90 &&
       longitude.abs() <= 180;
 
+  bool get hasAssignedKioskCoordinates =>
+      locationId?.trim().isNotEmpty == true &&
+      validCoordinates(latitude, longitude);
+
   bool get hasGeofence =>
       validCoordinates(latitude, longitude) &&
       geofenceRadiusMeters.isFinite &&

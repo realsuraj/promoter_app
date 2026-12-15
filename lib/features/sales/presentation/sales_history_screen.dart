@@ -12,6 +12,7 @@ import 'package:intl/intl.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/utils/csv_codec.dart';
 import '../../../core/widgets/loacker_page.dart';
+import '../../../core/widgets/shimmer_loading.dart';
 import '../data/sales_orders.dart';
 import '../domain/promoter_models.dart';
 import 'order_card.dart';
@@ -160,7 +161,7 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
             ),
             const SizedBox(height: 14),
             if (loading)
-              const Center(child: CircularProgressIndicator())
+              const ShimmerCardRows(label: 'Loading order history', count: 4)
             else if (hasError)
               const LoackerCard(child: Text('Could not load saved orders.'))
             else if (orders.isEmpty)

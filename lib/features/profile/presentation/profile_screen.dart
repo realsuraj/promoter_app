@@ -5,10 +5,12 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
+import '../../../core/widgets/shimmer_loading.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
 import '../../attendance/domain/local_attendance_day.dart';
 import '../../attendance/domain/attendance_timeline.dart';
 import '../../attendance/domain/shift_schedule.dart';
+import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../authentication/presentation/import_access_file_flow.dart';
 import '../../authentication/presentation/bloc/auth_cubit.dart';
 import '../../sales/data/offline_sales_queue.dart';
@@ -16,6 +18,7 @@ import '../../sales/data/return_export_service.dart';
 import '../../sales/presentation/return_export_dialog.dart';
 import '../../sales/domain/promoter_models.dart';
 import 'presence_shift_table.dart';
+import 'edit_profile_dialog.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -71,17 +74,17 @@ class _ProfileScreenState extends State<ProfileScreen>
       }
       final ownerId = await tokens.userId();
       if (ownerId == null) return;
-      if (refreshProfile) {
-        try {
+      try {
+        final queue = await OfflineSalesQueue.open();
+        if (refreshProfile ||
+            (await queue.localProfile(ownerId))?['coordinateRequestStatus'] ==
+                'PENDING') {
           final profile = await api.getPromoterProfile();
-          await (await OfflineSalesQueue.open()).saveProfile(
-            ownerId,
-            profile.toJson(),
-          );
+          await queue.saveProfile(ownerId, profile.toJson());
           if (mounted) _reload();
-        } catch (_) {
-          // The local profile and saved fixes can still be read.
         }
+      } catch (_) {
+        // The local profile and saved fixes can still be read.
       }
       final attendance = await api.getAttendanceToday();
       if (mounted) setState(() => _lastAttendance = attendance);
@@ -232,7 +235,48 @@ class _ProfileScreenState extends State<ProfileScreen>
     }
   }
 
-  Widget _profileCard(Map profile, Map? localTarget) {
+  Future<void> _editProfile(Map profile, bool offline) async {
+    if (_busy) return;
+    if (offline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Go online to edit your profile.')),
+      );
+      return;
+    }
+    final api = context.read<ApiClient>();
+    final tokens = context.read<TokenStore>();
+    setState(() => _busy = true);
+    try {
+      final ownerId = await tokens.userId();
+      if (ownerId == null || !mounted) return;
+      final updated = await showEditProfileDialog(
+        context,
+        profile,
+        api.updatePromoterProfile,
+      );
+      if (updated == null || !mounted) return;
+      if (await tokens.userId() != ownerId) return;
+      await (await OfflineSalesQueue.open()).saveProfile(
+        ownerId,
+        updated.toJson(),
+      );
+      if (!mounted) return;
+      _reload();
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Profile updated.')));
+    } catch (_) {
+      if (!mounted) return;
+      unawaited(_refreshOnline());
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not refresh the saved profile.')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Widget _profileCard(Map profile, Map? localTarget, bool offline) {
     final hasCoordinates =
         profile['latitude'] is num && profile['longitude'] is num;
     final coordinates =
@@ -300,8 +344,11 @@ class _ProfileScreenState extends State<ProfileScreen>
                 ),
               ),
               IconButton(
-                tooltip: 'Update profile from access file',
-                onPressed: _busy ? null : _importAccessFile,
+                tooltip: 'Edit profile',
+                onPressed:
+                    _busy || profile.isEmpty
+                        ? null
+                        : () => _editProfile(profile, offline),
                 style: IconButton.styleFrom(
                   minimumSize: const Size(32, 48),
                   padding: const EdgeInsets.all(4),
@@ -327,6 +374,14 @@ class _ProfileScreenState extends State<ProfileScreen>
             value: coordinates,
             bold: false,
           ),
+          if (profile['coordinateRequestStatus'] == 'APPROVED')
+            const Align(
+              alignment: Alignment.centerLeft,
+              child: Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: CoordinateApprovalBadge(),
+              ),
+            ),
           const Divider(height: 1, color: Color(0xFFEEE9ED)),
           _ProfileDetail(
             icon: Icons.phone_outlined,
@@ -338,6 +393,14 @@ class _ProfileScreenState extends State<ProfileScreen>
             icon: Icons.mail_outline,
             label: 'Email',
             value: profile['email']?.toString() ?? 'Not supplied',
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _busy ? null : _importAccessFile,
+              icon: const Icon(Icons.file_upload_outlined),
+              label: const Text('Import access file'),
+            ),
           ),
         ],
       ),
@@ -420,8 +483,32 @@ class _ProfileScreenState extends State<ProfileScreen>
               'Profile could not be opened. Sign in with your admin file again.',
             ),
           );
-        if (!snapshot.hasData)
-          return const Center(child: CircularProgressIndicator());
+        if (!snapshot.hasData) {
+          return ListView(
+            padding: loackerPagePadding,
+            children: const [
+              ShimmerLoading(
+                label: 'Loading profile',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        ShimmerBar(width: 62, height: 62, radius: 31),
+                        SizedBox(width: 14),
+                        Expanded(child: ShimmerBar(height: 24)),
+                      ],
+                    ),
+                    SizedBox(height: 16),
+                    ShimmerBar(height: 176, radius: 17),
+                    SizedBox(height: 16),
+                    ShimmerBar(height: 72, radius: 17),
+                  ],
+                ),
+              ),
+            ],
+          );
+        }
         final data = snapshot.data!;
         final profile = data['profile'] as Map? ?? const {};
         final locationEvents =
@@ -469,7 +556,11 @@ class _ProfileScreenState extends State<ProfileScreen>
             physics: const AlwaysScrollableScrollPhysics(),
             padding: loackerPagePadding,
             children: [
-              _profileCard(profile, data['localTarget'] as Map?),
+              _profileCard(
+                profile,
+                data['localTarget'] as Map?,
+                data['offlineMode'] == true,
+              ),
               const SizedBox(height: 16),
               _connectionCard(data),
               const SizedBox(height: 14),
@@ -489,7 +580,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                     SizedBox(width: 15),
                     Expanded(
                       child: Text(
-                        'Your profile and products are supplied by your administrator.',
+                        'Your administrator manages your kiosk assignment and products.',
                         style: TextStyle(fontSize: 13, height: 1.4),
                       ),
                     ),
@@ -527,7 +618,7 @@ class _ProfileScreenState extends State<ProfileScreen>
                     if (profileModel?.hasGeofence == false &&
                         data['hasLocalTarget'] != true)
                       const Text(
-                        'Ask your administrator to set the kiosk coordinates for server verification.',
+                        'Ask your administrator to set the kiosk coordinates for attendance tracking.',
                       ),
                     if (profileModel != null)
                       SwitchListTile(
@@ -556,17 +647,17 @@ class _ProfileScreenState extends State<ProfileScreen>
                             ),
                             if (attendance != null) ...[
                               Text(
-                                'Attendance: ${attendance.dailyStatus.replaceAll('_', ' ')}',
+                                'Attendance: ${AttendanceTimeline.label(attendance.dailyStatus)}',
                               ),
                               Text(
-                                'Verified time: ${attendance.verifiedSeconds ~/ 60} minutes',
+                                'Recorded time: ${attendance.verifiedSeconds ~/ 60} minutes',
                               ),
                               Text(
                                 'Current status: ${AttendanceTimeline.label(attendance.presenceStatus == 'LOCATION_UNCONFIGURED' && data['hasLocalTarget'] == true ? 'DEVICE_KIOSK_REPORTED' : attendance.presenceStatus)}',
                               ),
                             ] else
                               const Text(
-                                'Samples will be verified after they reach the administrator.',
+                                'Saved GPS fixes appear here, including fixes waiting to sync.',
                               ),
                             if (todayEvents.any(
                               (sample) => sample.status == 'PENDING',

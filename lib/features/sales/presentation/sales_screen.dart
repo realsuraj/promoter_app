@@ -17,7 +17,9 @@ import '../../../core/widgets/kiosk_icon.dart';
 import '../../../core/widgets/loacker_brand.dart';
 import '../../../core/widgets/loacker_dashboard.dart';
 import '../../../core/widgets/loacker_page.dart';
+import '../../../core/widgets/shimmer_loading.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
+import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
 import '../data/offline_sales_queue.dart';
@@ -58,6 +60,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   bool _syncing = false;
   bool _isOfflineMode = false;
   Future<void>? _refreshing;
+  Future<PromoterProfile>? _profileRefresh;
+  Timer? _coordinateReviewTimer;
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
@@ -88,6 +92,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _recentSales = _orders.watch(_ownerId, limit: 5);
     _summary = _loadLocalSummary();
     _profile = _loadLocalProfile();
+    _coordinateReviewTimer = Timer.periodic(const Duration(seconds: 30), (_) {
+      unawaited(_checkCoordinateApproval());
+    });
     unawaited(_checkConnectivity().then((_) => _initializeScreen()));
     unawaited(_loadQueuedSales());
   }
@@ -170,6 +177,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _coordinateReviewTimer?.cancel();
     unawaited(_productsRevisionSubscription.cancel());
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_connectivitySubscription.cancel());
@@ -211,7 +219,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     } on MissingKioskCoordinates catch (error) {
       if (mounted) {
         final sent = await promptForKioskCoordinates(context, error.profile);
-        if (sent && mounted) await _reloadLocationProfile();
+        if (sent && mounted) {
+          await _reloadLocationProfile(afterSubmission: true);
+        }
       }
     } catch (error) {
       if (mounted) {
@@ -504,13 +514,17 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     final orders = _orders.refresh(_ownerId);
     final products = _refreshProductsFromServer();
     final summary = _loadLocalSummary(afterOrders: orders);
-    final profile = _loadProfile();
+    final profile = _reloadLocationProfile();
     setState(() {
       _summary = summary;
-      _profile = profile;
       _products = products;
     });
-    return Future.wait<void>([orders, products.then((_) {})]);
+    return Future.wait<void>([
+      orders,
+      products.then((_) {}),
+      // The location header displays profile failures separately.
+      profile.then<void>((_) {}, onError: (Object _) {}),
+    ]);
   }
 
   Future<void> _refreshAndSync() {
@@ -531,7 +545,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
     try {
       final profile = await _api.getPromoterProfile();
-      if (ownerId != null) {
+      if (ownerId != null && await tokens.userId() == ownerId) {
         await queue.saveProfile(ownerId, profile.toJson());
       }
       return profile;
@@ -544,10 +558,44 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     }
   }
 
-  Future<PromoterProfile> _reloadLocationProfile() {
-    final profile = _loadProfile();
+  Future<PromoterProfile> _reloadLocationProfile({
+    bool afterSubmission = false,
+  }) async {
+    final pending = _profileRefresh;
+    if (pending != null) {
+      if (!afterSubmission) return pending;
+      // A fetch started before the submission may still have the old status.
+      try {
+        await pending;
+      } catch (_) {}
+      if (!mounted) return pending;
+      return _reloadLocationProfile();
+    }
+    final profile = _loadProfile().whenComplete(() => _profileRefresh = null);
+    _profileRefresh = profile;
     setState(() => _profile = profile);
     return profile;
+  }
+
+  Future<void> _checkCoordinateApproval() async {
+    if (_isOfflineMode ||
+        !_hasNetwork ||
+        _profileRefresh != null ||
+        !TickerMode.of(context) ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    final current = _profile;
+    try {
+      final profile = await current;
+      if (mounted &&
+          current == _profile &&
+          profile.coordinateRequestStatus == 'PENDING') {
+        await _reloadLocationProfile();
+      }
+    } catch (_) {
+      // The profile loader uses the saved status if the server is unavailable.
+    }
   }
 
   Future<PromoterProfile> _loadLocalProfile() async {
@@ -656,8 +704,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             future: _summary,
             builder: (context, snapshot) {
               if (snapshot.hasError) return _LoadError(onRetry: _refresh);
-              if (!snapshot.hasData)
-                return const Center(child: CircularProgressIndicator());
+              if (!snapshot.hasData) {
+                return const Padding(
+                  padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                  child: ShimmerLoading(
+                    label: 'Loading sales summary',
+                    child: ShimmerBar(height: 56, radius: 16),
+                  ),
+                );
+              }
               return _SummarySection(summary: snapshot.data!);
             },
           ),
@@ -883,38 +938,34 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         ),
   );
 
-  Widget _recentSalesList(Stream<SalesOrdersSnapshot> orders) =>
-      StreamBuilder<SalesOrdersSnapshot>(
-        stream: orders,
-        builder: (context, snapshot) {
-          if (snapshot.hasError) {
-            return const LoackerCard(
-              child: Text('Could not load saved orders.'),
-            );
-          }
-          final data = snapshot.data;
-          if (data == null) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Center(child: CircularProgressIndicator()),
-            );
-          }
-          if (data.orders.isEmpty) {
-            return const LoackerCard(child: Text('No sales recorded yet.'));
-          }
-          return Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              for (final sale in data.orders)
-                OrderCard(
-                  key: ValueKey('recent-order-${sale.transactionId}'),
-                  sale: sale,
-                  productImages: data.productImages,
-                ),
-            ],
-          );
-        },
+  Widget _recentSalesList(
+    Stream<SalesOrdersSnapshot> orders,
+  ) => StreamBuilder<SalesOrdersSnapshot>(
+    stream: orders,
+    builder: (context, snapshot) {
+      if (snapshot.hasError) {
+        return const LoackerCard(child: Text('Could not load saved orders.'));
+      }
+      final data = snapshot.data;
+      if (data == null) {
+        return const ShimmerCardRows(label: 'Loading recent orders', count: 2);
+      }
+      if (data.orders.isEmpty) {
+        return const LoackerCard(child: Text('No sales recorded yet.'));
+      }
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final sale in data.orders)
+            OrderCard(
+              key: ValueKey('recent-order-${sale.transactionId}'),
+              sale: sale,
+              productImages: data.productImages,
+            ),
+        ],
       );
+    },
+  );
 
   int get _cartItemCount =>
       _cartQuantities.values.fold(0, (sum, quantity) => sum + quantity);
@@ -1069,7 +1120,8 @@ class _LocationHeader extends StatefulWidget {
     this.compact = false,
   });
   final Future<PromoterProfile> profile;
-  final Future<PromoterProfile> Function() refreshProfile;
+  final Future<PromoterProfile> Function({required bool afterSubmission})
+  refreshProfile;
   final bool compact;
 
   @override
@@ -1100,6 +1152,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
         .then((profile) {
           if (mounted &&
               profileFuture == widget.profile &&
+              (profile.hasAssignedKioskCoordinates ||
+                  (profile.coordinateRequestStatus != 'PENDING' &&
+                      profile.coordinateRequestStatus != 'REJECTED')) &&
               profile.trackingAuthorized &&
               profile.hasLocationAndShift) {
             setState(() {
@@ -1127,20 +1182,24 @@ class _LocationHeaderState extends State<_LocationHeader> {
     );
   }
 
-  Future<void> _findKioskCoordinates(PromoterProfile profile) async {
+  Future<void> _openKioskLocation() async {
     if (_findingCoordinates) return;
     setState(() => _findingCoordinates = true);
     try {
-      if (profile.coordinateRequestStatus == 'PENDING') {
-        await widget.refreshProfile();
-      } else if (await requestKioskCoordinates(context, profile) && mounted) {
-        await widget.refreshProfile();
+      final profile = await widget.refreshProfile(afterSubmission: false);
+      if (!mounted) return;
+      if (profile.hasAssignedKioskCoordinates) {
+        await showAssignedKioskCoordinates(context, profile);
+      } else if (profile.coordinateRequestStatus != 'PENDING' &&
+          await requestKioskCoordinates(context, profile) &&
+          mounted) {
+        await widget.refreshProfile(afterSubmission: true);
       }
     } catch (_) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('Could not refresh the coordinate request status.'),
+            content: Text('Could not load the kiosk location. Try again.'),
           ),
         );
       }
@@ -1166,9 +1225,31 @@ class _LocationHeaderState extends State<_LocationHeader> {
         );
       }
       if (!snapshot.hasData) {
-        return const SizedBox(
-          height: 150,
-          child: Center(child: LinearProgressIndicator()),
+        return ShimmerLoading(
+          label: 'Loading working location',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  ShimmerBar(
+                    width: widget.compact ? 36 : 46,
+                    height: widget.compact ? 36 : 46,
+                    radius: 24,
+                  ),
+                  const SizedBox(width: 12),
+                  const Expanded(
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: ShimmerBar(width: 150, height: 24),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              ShimmerBar(height: widget.compact ? 100 : 142, radius: 16),
+            ],
+          ),
         );
       }
       final profile = snapshot.data!;
@@ -1199,7 +1280,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
                     trailing: IconButton(
                       tooltip:
                           _findingCoordinates
-                              ? 'Finding coordinates...'
+                              ? 'Loading kiosk location...'
+                              : profile.hasAssignedKioskCoordinates
+                              ? 'View kiosk coordinates'
                               : profile.coordinateRequestStatus == 'PENDING'
                               ? 'Check coordinate approval'
                               : 'Send kiosk coordinates for approval',
@@ -1212,9 +1295,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
                         tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                       ),
                       onPressed:
-                          _findingCoordinates
-                              ? null
-                              : () => _findKioskCoordinates(profile),
+                          _findingCoordinates ? null : _openKioskLocation,
                       icon:
                           _findingCoordinates
                               ? const SizedBox(
@@ -1238,7 +1319,17 @@ class _LocationHeaderState extends State<_LocationHeader> {
                     value: _shiftLabel(profile),
                   ),
                   SizedBox(height: widget.compact ? 6 : 12),
-                  _yourLocation(profile),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      if (profile.hasAssignedKioskCoordinates &&
+                          profile.coordinateRequestStatus == 'APPROVED')
+                        const CoordinateApprovalBadge(),
+                      _yourLocation(profile),
+                    ],
+                  ),
                 ],
               ),
             ),
@@ -1267,8 +1358,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
   }
 
   Widget _yourLocation(PromoterProfile profile) {
-    if (profile.coordinateRequestStatus == 'PENDING' ||
-        profile.coordinateRequestStatus == 'REJECTED') {
+    if (!profile.hasAssignedKioskCoordinates &&
+        (profile.coordinateRequestStatus == 'PENDING' ||
+            profile.coordinateRequestStatus == 'REJECTED')) {
       return LoackerLocationStatus(
         compact: widget.compact,
         label:
@@ -1284,10 +1376,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
       );
     }
     if (_currentPosition == null) {
-      return LoackerLocationStatus(
-        compact: widget.compact,
-        label: 'Checking current location...',
-      );
+      return _locationLoading();
     }
     return FutureBuilder<Position?>(
       future: _currentPosition,
@@ -1300,10 +1389,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
           );
         }
         if (snapshot.connectionState != ConnectionState.done) {
-          return LoackerLocationStatus(
-            compact: widget.compact,
-            label: 'Checking current location...',
-          );
+          return _locationLoading();
         }
         if (position == null) {
           return LoackerLocationStatus(
@@ -1341,6 +1427,11 @@ class _LocationHeaderState extends State<_LocationHeader> {
       },
     );
   }
+
+  Widget _locationLoading() => ShimmerLoading(
+    label: 'Checking current location',
+    child: ShimmerBar(width: 124, height: widget.compact ? 22 : 26, radius: 16),
+  );
 }
 
 class _SummarySection extends StatelessWidget {
