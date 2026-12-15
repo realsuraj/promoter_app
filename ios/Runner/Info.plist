@@ -27,7 +27,11 @@
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Location verifies your attendance at your assigned kiosk during your shift.</string>
+	<string>Location verifies attendance and records where work photos are uploaded.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Use the camera to take a profile photo or a photo of your work.</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Choose a photo to upload to your profile or submit as a work photo.</string>
 	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
 	<string>Background location keeps attendance verification active during your assigned shift when the app is not open.</string>
 	<key>UIBackgroundModes</key>

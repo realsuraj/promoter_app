@@ -3,6 +3,19 @@ import 'package:promoter_kiosk/features/sales/domain/promoter_models.dart';
 
 void main() {
   group('PromoterProfile', () {
+    test('preserves the saved profile photo URL when caching a profile', () {
+      const url = '/api/v1/photos/d260b942-b823-4b0d-ae99-481240daa25a';
+      final profile = PromoterProfile.fromJson({
+        'id': 'promoter-1',
+        'profilePhotoUrl': url,
+      });
+      expect(PromoterProfile.fromJson(profile.toJson()).profilePhotoUrl, url);
+      expect(
+        PromoterProfile.fromJson({'id': 'older-record'}).profilePhotoUrl,
+        isNull,
+      );
+    });
+
     test('parses assignments and server-controlled tracking authorization', () {
       final profile = PromoterProfile.fromJson({
         'id': 'promoter-1',
@@ -25,7 +38,10 @@ void main() {
       expect(profile.trackingAuthorized, isTrue);
       expect(profile.expectedMinutes, 450);
       expect(profile.serverTime.isUtc, isTrue);
-      expect(profile.trackingAuthorizedUntil, DateTime.utc(2026, 12, 10, 11, 30));
+      expect(
+        profile.trackingAuthorizedUntil,
+        DateTime.utc(2026, 12, 10, 11, 30),
+      );
     });
   });
 

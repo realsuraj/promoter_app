@@ -1,5 +1,6 @@
 package com.example.promoter_kiosk
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationManager
 import android.content.Context
@@ -227,5 +228,32 @@ class AttendanceLocationServiceTest {
         assertEquals(1, events().size)
         assertNull(AttendanceServiceState(context).use { it.configuration() })
         assertNull(shadowOf(context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).getNotification(15015))
+    }
+
+    @Test fun taskRemovalKeepsAttendanceNotificationDuringActivePunch() {
+        service.onLocationChanged(fix())
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        val previous = shadowOf(notifications).getNotification(15015)
+
+        service.onTaskRemoved(null)
+
+        val notification = shadowOf(notifications).getNotification(15015)
+        assertTrue(notification.flags and Notification.FLAG_ONGOING_EVENT != 0)
+        assertEquals(previous.extras.getCharSequence(Notification.EXTRA_TEXT),
+            notification.extras.getCharSequence(Notification.EXTRA_TEXT))
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(15))
+        service.onLocationChanged(fix())
+        assertEquals(2, events().size)
+    }
+
+    @Test fun taskRemovalRespectsAndroidBackgroundRestrictions() {
+        shadowOf(context.getSystemService(ActivityManager::class.java)).setBackgroundRestricted(true)
+        assertTrue(AttendanceLocationService.isBackgroundRestricted(context))
+        val notifications = context.getSystemService(NotificationManager::class.java)
+        notifications.cancel(15015)
+
+        service.onTaskRemoved(null)
+
+        assertNull(shadowOf(notifications).getNotification(15015))
     }
 }

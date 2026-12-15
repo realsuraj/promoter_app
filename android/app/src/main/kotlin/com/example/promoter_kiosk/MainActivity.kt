@@ -47,6 +47,7 @@ class MainActivity : FlutterFragmentActivity() {
                             result.success(null)
                         }
                         "status" -> result.success(AttendanceLocationService.status(this))
+                        "isBackgroundRestricted" -> result.success(AttendanceLocationService.isBackgroundRestricted(this))
                         else -> result.notImplemented()
                     }
                 } catch (error: Exception) {

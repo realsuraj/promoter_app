@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:dio/dio.dart';
 
 import '../security/token_store.dart';
@@ -73,6 +75,10 @@ class ApiClient {
           return;
         }
         request.extra['retried'] = true;
+        if (request.data is FormData) {
+          request.data = (request.data as FormData).clone();
+          request.headers.remove(Headers.contentLengthHeader);
+        }
         try {
           handler.resolve(await _dio.fetch<dynamic>(request));
         } on DioException catch (retryError) {
@@ -165,6 +171,33 @@ class ApiClient {
   Future<PromoterProfile> getPromoterProfile() async {
     final response = await _dio.get<Map<String, dynamic>>('/promoter/profile');
     return PromoterProfile.fromJson(response.data!);
+  }
+
+  Future<String> uploadPromoterPhoto(
+    Uint8List jpeg,
+    Map<String, Object?> metadata,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/promoter/photos',
+      data: FormData.fromMap({
+        ...metadata,
+        'file': MultipartFile.fromBytes(jpeg, filename: 'photo.jpg'),
+      }),
+    );
+    return response.data!['imageUrl'] as String;
+  }
+
+  Future<Uint8List> promoterPhotoThumbnail(String url) async {
+    const prefix = '/api/v1';
+    if (!RegExp(r'^/api/v1/photos/[a-f0-9-]{36}$').hasMatch(url)) {
+      throw const FormatException('Invalid photo URL.');
+    }
+    final response = await _dio.get<List<int>>(
+      url.substring(prefix.length),
+      queryParameters: {'thumbnail': true},
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data!);
   }
 
   Future<PromoterProfile> updatePromoterProfile({

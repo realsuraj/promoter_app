@@ -251,7 +251,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.text('In Stock'), findsWidgets);
         expect(find.text('Out of Stock'), findsOneWidget);
-        expect(find.text('Import products').hitTestable(), findsOneWidget);
+        expect(find.text('Import products'), findsNothing);
         expect(tester.takeException(), isNull);
         final suffix = '${scenario.size.width.toInt()}-${scenario.scale}';
         await _capturePage(tester, 'products-$suffix');
@@ -322,6 +322,11 @@ void main() {
         await tester.tap(find.text('Profile'));
         await _settleStorage(tester);
         expect(find.text('Amit Sharma'), findsOneWidget);
+        expect(find.byTooltip('Change profile photo'), findsOneWidget);
+        expect(
+          find.widgetWithText(FilledButton, 'Upload work photo'),
+          findsOneWidget,
+        );
         expect(find.text('amit@example.com'), findsOneWidget);
         expect(find.text('Not set by administrator'), findsOneWidget);
         expect(tester.takeException(), isNull);

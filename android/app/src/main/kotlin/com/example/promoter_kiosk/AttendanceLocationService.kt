@@ -92,6 +92,9 @@ class AttendanceLocationService : Service(), LocationListener {
 
         fun status(context: Context): String = if (!isForeground(context)) "STOPPED"
             else AttendanceServiceState(context).use { it.status() }
+
+        fun isBackgroundRestricted(context: Context): Boolean = Build.VERSION.SDK_INT >= 28 &&
+            context.getSystemService(ActivityManager::class.java).isBackgroundRestricted
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -99,6 +102,7 @@ class AttendanceLocationService : Service(), LocationListener {
     private lateinit var state: AttendanceServiceState
     private var config: JSONObject? = null
     private var trackingStatus = "STOPPED"
+    private var notificationText = ""
     private var lastStartId = 0
     private var wakeLock: PowerManager.WakeLock? = null
     private var acquiring = false
@@ -163,7 +167,8 @@ class AttendanceLocationService : Service(), LocationListener {
             stopSession(next)
             return START_NOT_STICKY
         }
-        val notification = notification(samplingMessage(next))
+        notificationText = samplingMessage(next)
+        val notification = notification(notificationText)
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
@@ -173,6 +178,15 @@ class AttendanceLocationService : Service(), LocationListener {
         handler.removeCallbacks(tick)
         handler.post(tick)
         return START_STICKY
+    }
+
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        super.onTaskRemoved(rootIntent)
+        val active = config ?: return
+        if (System.currentTimeMillis() < active.getLong("until") &&
+            samePunch(state.configuration(), active) && !isBackgroundRestricted(this)) {
+            showNotification(notificationText)
+        }
     }
 
     private fun applyConfiguration(next: JSONObject) {
@@ -430,6 +444,7 @@ class AttendanceLocationService : Service(), LocationListener {
     }
 
     private fun showNotification(text: String) {
+        notificationText = text
         getSystemService(NotificationManager::class.java).notify(NOTIFICATION_ID, notification(text))
     }
 

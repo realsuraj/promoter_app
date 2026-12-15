@@ -5,7 +5,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
-import '../../authentication/presentation/import_access_file_flow.dart';
 import '../data/offline_sales_queue.dart';
 import 'products_revision.dart';
 
@@ -18,7 +17,6 @@ class ProductsScreen extends StatefulWidget {
 class _ProductsScreenState extends State<ProductsScreen> {
   late Future<List<Map<String, Object?>>> _products;
   late final StreamSubscription<int> _productsRevisionSubscription;
-  bool _importing = false;
   @override
   void initState() {
     super.initState();
@@ -51,38 +49,6 @@ class _ProductsScreenState extends State<ProductsScreen> {
         .toList(growable: false);
   }
 
-  Future<void> _importProducts() async {
-    if (_importing) return;
-    setState(() => _importing = true);
-    try {
-      final ownerId = await context.read<TokenStore>().userId();
-      if (ownerId == null) throw StateError('Sign in before importing a file.');
-      final imported = await importAccessFileForOwner(
-        context,
-        ownerId: ownerId,
-      );
-      if (!mounted) return;
-      if (imported) {
-        setState(() {
-          _products = _load();
-        });
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Products imported successfully.')),
-        );
-      }
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(error.toString().replaceFirst('Bad state: ', '')),
-          ),
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _importing = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) => LoackerPage(
     title: 'Products',
@@ -97,11 +63,6 @@ class _ProductsScreenState extends State<ProductsScreen> {
           return ListView(
             padding: loackerPagePadding,
             children: const [
-              ShimmerLoading(
-                label: 'Loading catalog',
-                child: ShimmerBar(height: 100, radius: 17),
-              ),
-              SizedBox(height: 18),
               ShimmerCardRows(label: 'Loading products', count: 4),
             ],
           );
@@ -117,62 +78,10 @@ class _ProductsScreenState extends State<ProductsScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: loackerPagePadding,
             children: [
-              LoackerCard(
-                color: const Color(0xFFFFF3F3),
-                padding: const EdgeInsets.all(12),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    const Row(
-                      children: [
-                        LoackerBoxIcon(size: 27),
-                        SizedBox(width: 14),
-                        Expanded(
-                          child: Text(
-                            'Products are managed by your administrator. Import an updated access file to refresh this catalog.',
-                            style: TextStyle(fontSize: 13, height: 1.35),
-                          ),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 10),
-                    OutlinedButton.icon(
-                      onPressed: _importing ? null : _importProducts,
-                      style: OutlinedButton.styleFrom(
-                        foregroundColor: loackerAccent,
-                        backgroundColor: Colors.white,
-                        side: const BorderSide(color: loackerAccent),
-                        shape: const StadiumBorder(),
-                        minimumSize: const Size.fromHeight(38),
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        textStyle: const TextStyle(
-                          fontFamily: 'Roboto',
-                          fontSize: 15,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      icon:
-                          _importing
-                              ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                              : const Icon(Icons.file_upload_outlined),
-                      label: Text(
-                        _importing ? 'Importing…' : 'Import products',
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 18),
               if (snapshot.data!.isEmpty)
                 const LoackerCard(
                   child: Text(
-                    'No assigned products. Ask your administrator for a new file.',
+                    'No products assigned. Contact your administrator.',
                   ),
                 ),
               ...snapshot.data!.map(

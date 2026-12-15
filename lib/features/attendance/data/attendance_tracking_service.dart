@@ -55,6 +55,16 @@ class AttendanceTrackingService {
     }
   }
 
+  static Future<bool> isBackgroundRestricted() async {
+    if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return false;
+    try {
+      return await _android.invokeMethod<bool>('isBackgroundRestricted') ??
+          false;
+    } on MissingPluginException {
+      return false;
+    }
+  }
+
   bool get _cachedAuthorizationValid =>
       _authorizationAge != null &&
       _authorizationAge!.elapsed < _authorizationLifetime;

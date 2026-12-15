@@ -64,6 +64,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
+  bool _attendanceBackgroundRestricted = false;
   final Map<String, int> _cartQuantities = <String, int>{};
   List<Map<String, Object>> _cartItems = [];
 
@@ -109,6 +110,18 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        if (_attendanceBackgroundRestricted) ...[
+          const Text(
+            'Android is restricting background GPS. In App info, open Battery and allow background use to keep tracking when the app closes.',
+          ),
+          const Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: Geolocator.openAppSettings,
+              child: Text('Open app settings'),
+            ),
+          ),
+        ],
         Row(
           children: [
             Expanded(
@@ -175,6 +188,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
+      unawaited(_loadPunchState());
       unawaited(_checkConnectivity().then((_) => _initializeScreen()));
     }
   }
@@ -191,10 +205,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<void> _loadPunchState() async {
     final punchedInAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
+    final backgroundRestricted =
+        await AttendanceTrackingService.isBackgroundRestricted();
     if (!mounted) return;
     setState(() {
       _punchedInAt = punchedInAt;
       _punchedShiftEnd = shiftEnd;
+      _attendanceBackgroundRestricted = backgroundRestricted;
     });
   }
 

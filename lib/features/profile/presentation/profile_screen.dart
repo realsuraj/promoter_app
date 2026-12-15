@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -14,6 +15,7 @@ import '../../sales/data/return_export_service.dart';
 import '../../sales/presentation/return_export_dialog.dart';
 import '../../sales/domain/promoter_models.dart';
 import 'edit_profile_dialog.dart';
+import 'promoter_photo_upload.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -33,6 +35,9 @@ class _ProfileScreenState extends State<ProfileScreen>
     WidgetsBinding.instance.addObserver(this);
     _data = _load();
     unawaited(_refreshOnline());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_restorePhotoPicker());
+    });
     _refreshTimer = Timer.periodic(const Duration(seconds: 30), (_) {
       if (mounted &&
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
@@ -114,6 +119,69 @@ class _ProfileScreenState extends State<ProfileScreen>
     setState(() {
       _data = _load();
     });
+  }
+
+  Future<void> _restorePhotoPicker() async {
+    final tokens = context.read<TokenStore>();
+    try {
+      if (await tokens.isOfflineSession()) return;
+      final owner = await tokens.userId();
+      if (owner == null) return;
+      final recovered = await recoverPromoterPhoto(owner);
+      if (recovered != null &&
+          mounted &&
+          ModalRoute.of(context)?.isCurrent == true) {
+        await _openPhotoUpload(
+          profile: recovered.profile,
+          recovered: recovered,
+        );
+      }
+    } catch (_) {
+      // A picker cancelled by Android can be opened again from the profile.
+    }
+  }
+
+  Future<void> _openPhotoUpload({
+    required bool profile,
+    RecoveredPhoto? recovered,
+  }) async {
+    final tokens = context.read<TokenStore>();
+    final owner = await tokens.userId();
+    if (!mounted ||
+        owner == null ||
+        await tokens.isOfflineSession() ||
+        !mounted)
+      return;
+    final url = await Navigator.of(context).push<String>(
+      MaterialPageRoute(
+        builder:
+            (_) => PromoterPhotoUpload(
+              owner: owner,
+              profile: profile,
+              recovered: recovered,
+            ),
+      ),
+    );
+    if (!mounted || url == null) return;
+    if (profile) {
+      try {
+        final queue = await OfflineSalesQueue.open();
+        final current = await queue.localProfile(owner);
+        if (current != null)
+          await queue.saveProfile(owner, {...current, 'profilePhotoUrl': url});
+        if (mounted) _reload();
+      } catch (_) {
+        if (mounted) unawaited(_refreshOnline());
+      }
+    }
+    if (mounted)
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            profile ? 'Profile photo updated.' : 'Work photo uploaded.',
+          ),
+        ),
+      );
   }
 
   Future<void> _export(ExportDataType type) =>
@@ -212,10 +280,10 @@ class _ProfileScreenState extends State<ProfileScreen>
         children: [
           Row(
             children: [
-              const CircleAvatar(
-                radius: 31,
-                backgroundColor: loackerBlush,
-                child: Icon(Icons.person, size: 43, color: Color(0xFFBE000A)),
+              _ProfilePhoto(
+                url: offline ? null : profile['profilePhotoUrl'] as String?,
+                onChange:
+                    offline ? null : () => _openPhotoUpload(profile: true),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -315,6 +383,24 @@ class _ProfileScreenState extends State<ProfileScreen>
             label: 'Email',
             value: profile['email']?.toString() ?? 'Not supplied',
           ),
+          if (!offline) ...[
+            const Divider(height: 1, color: Color(0xFFEEE9ED)),
+            const SizedBox(height: 10),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: () => _openPhotoUpload(profile: false),
+                icon: const Icon(Icons.file_upload_outlined),
+                label: const Text('Upload work photo'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: loackerAccent,
+                  foregroundColor: Colors.white,
+                  minimumSize: const Size.fromHeight(48),
+                ),
+              ),
+            ),
+            const SizedBox(height: 6),
+          ],
         ],
       ),
     );
@@ -441,6 +527,91 @@ class _ProfileScreenState extends State<ProfileScreen>
         );
       },
     ),
+  );
+}
+
+class _ProfilePhoto extends StatelessWidget {
+  const _ProfilePhoto({required this.url, this.onChange});
+  final String? url;
+  final VoidCallback? onChange;
+
+  @override
+  Widget build(BuildContext context) {
+    final avatar =
+        url == null
+            ? const _DefaultAvatar()
+            : _UploadedAvatar(key: ValueKey(url), url: url!);
+    if (onChange == null) return avatar;
+    return SizedBox(
+      width: 72,
+      height: 72,
+      child: Stack(
+        children: [
+          Align(alignment: Alignment.topLeft, child: avatar),
+          Positioned(
+            bottom: 0,
+            right: 0,
+            child: IconButton(
+              tooltip: 'Change profile photo',
+              onPressed: onChange,
+              style: IconButton.styleFrom(
+                backgroundColor: loackerAccent,
+                foregroundColor: Colors.white,
+                fixedSize: const Size.square(32),
+                minimumSize: const Size.square(32),
+                padding: EdgeInsets.zero,
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                side: const BorderSide(color: Colors.white, width: 2),
+              ),
+              icon: const Icon(Icons.photo_camera_outlined, size: 16),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _UploadedAvatar extends StatefulWidget {
+  const _UploadedAvatar({super.key, required this.url});
+  final String url;
+
+  @override
+  State<_UploadedAvatar> createState() => _UploadedAvatarState();
+}
+
+class _UploadedAvatarState extends State<_UploadedAvatar> {
+  late final Future<Uint8List> _image;
+
+  @override
+  void initState() {
+    super.initState();
+    _image = context.read<ApiClient>().promoterPhotoThumbnail(widget.url);
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<Uint8List>(
+    future: _image,
+    builder:
+        (_, snapshot) =>
+            snapshot.hasData
+                ? CircleAvatar(
+                  radius: 31,
+                  backgroundColor: loackerBlush,
+                  backgroundImage: MemoryImage(snapshot.data!),
+                )
+                : const _DefaultAvatar(),
+  );
+}
+
+class _DefaultAvatar extends StatelessWidget {
+  const _DefaultAvatar();
+
+  @override
+  Widget build(BuildContext context) => const CircleAvatar(
+    radius: 31,
+    backgroundColor: loackerBlush,
+    child: Icon(Icons.person, size: 43, color: Color(0xFFBE000A)),
   );
 }
 
