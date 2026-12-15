@@ -65,13 +65,14 @@ class AttendanceLocationServiceTest {
                 put("target_minutes", 480)
             })
         }
-        context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).edit()
-            .putString("config", settings.toString()).commit()
+        saveSession()
         val locations = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
         shadowOf(locations).setLocationEnabled(true)
         shadowOf(locations).setProviderEnabled(LocationManager.GPS_PROVIDER, true)
         createService()
     }
+
+    private fun saveSession() = AttendanceServiceState(context).use { it.save(settings) }
 
     private fun createService() {
         controller = Robolectric.buildService(AttendanceLocationService::class.java).create()
@@ -136,8 +137,7 @@ class AttendanceLocationServiceTest {
         val previousShift = settings.getJSONObject("attendanceDay")
         previousShift.put("shift_start", Instant.now().minus(Duration.ofHours(10)).toString())
         previousShift.put("shift_end", Instant.now().minus(Duration.ofHours(2)).toString())
-        context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).edit()
-            .putString("config", settings.toString()).commit()
+        saveSession()
         service.onStartCommand(null, 0, 2)
         shadowOf(Looper.getMainLooper()).idle()
         service.onLocationChanged(fix())
@@ -149,8 +149,7 @@ class AttendanceLocationServiceTest {
 
     @Test fun oneMinuteCadenceWritesLinkedFixesWithRegisteredKioskCoordinates() {
         settings.put("presenceIntervalMinutes", 1)
-        context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).edit()
-            .putString("config", settings.toString()).commit()
+        saveSession()
         service.onStartCommand(null, 0, 2)
         shadowOf(Looper.getMainLooper()).idle()
         service.onLocationChanged(fix())
@@ -165,6 +164,23 @@ class AttendanceLocationServiceTest {
         service.onLocationChanged(fix())
         assertEquals(2, events().size)
         assertEquals(2, events().last().getInt("sequence"))
+    }
+
+    @Test fun runningServiceReloadsCadenceWithoutAFlutterStartCommand() {
+        service.onLocationChanged(fix())
+        assertEquals(1, events().size)
+        settings.put("presenceIntervalMinutes", 1)
+        saveSession()
+
+        val mainLooper = shadowOf(Looper.getMainLooper())
+        mainLooper.idleFor(Duration.ofSeconds(30))
+        assertEquals("WAITING_FOR_SAMPLE", AttendanceServiceState(context).use { it.status() })
+        mainLooper.idleFor(Duration.ofMinutes(1))
+        assertEquals("ACQUIRING", AttendanceServiceState(context).use { it.status() })
+        service.onLocationChanged(fix())
+
+        assertEquals(2, events().size)
+        assertEquals("SAVED", AttendanceServiceState(context).use { it.status() })
     }
 
     @Test fun lateFixesStayAlignedToShiftBoundaries() {
@@ -193,14 +209,13 @@ class AttendanceLocationServiceTest {
 
     @Test fun refusesRestartAfterShiftEndAndRejectsFurtherFixes() {
         settings.put("until", System.currentTimeMillis() - 1)
-        context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).edit()
-            .putString("config", settings.toString()).commit()
+        saveSession()
         assertEquals(android.app.Service.START_NOT_STICKY, service.onStartCommand(null, 0, 2))
         // Robolectric stopService records the request; Android invokes onDestroy.
         controller.destroy()
         service.onLocationChanged(fix())
         assertTrue(events().isEmpty())
-        assertFalse(context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).contains("config"))
+        assertNull(AttendanceServiceState(context).use { it.configuration() })
     }
 
     @Test fun punchOutCancelsNotificationAndFurtherSamples() {
@@ -210,7 +225,7 @@ class AttendanceLocationServiceTest {
         shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMinutes(16))
         service.onLocationChanged(fix(20.0))
         assertEquals(1, events().size)
-        assertFalse(context.getSharedPreferences("attendance_tracking", Context.MODE_PRIVATE).contains("config"))
+        assertNull(AttendanceServiceState(context).use { it.configuration() })
         assertNull(shadowOf(context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager).getNotification(15015))
     }
 }

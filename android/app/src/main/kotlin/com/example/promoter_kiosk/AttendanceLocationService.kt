@@ -1,6 +1,7 @@
 package com.example.promoter_kiosk
 
 import android.Manifest
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -38,14 +39,20 @@ class AttendanceLocationService : Service(), LocationListener {
         private const val CHANNEL = "attendance_background_v2"
         private const val NOTIFICATION_ID = 15015
         private const val FIX_TIMEOUT = 60 * 1000L
-        private const val PREFS = "attendance_tracking"
-        var trackingStatus: String = "STOPPED"
-            private set
-
         private fun hasKioskCoordinates(config: JSONObject): Boolean =
             config.optDouble("latitude") in -90.0..90.0 &&
                 config.optDouble("longitude") in -180.0..180.0 &&
                 config.optDouble("radius") in 1.0..10_000.0
+
+        private fun samePunch(current: JSONObject?, next: JSONObject): Boolean =
+            current?.optString("ownerId") == next.getString("ownerId") &&
+                current.optString("punchedAt") == next.getString("punchedAt")
+
+        @Suppress("DEPRECATION") // Android still returns this app's own services.
+        private fun isForeground(context: Context): Boolean =
+            context.getSystemService(ActivityManager::class.java).getRunningServices(Int.MAX_VALUE).any {
+                it.service.className == AttendanceLocationService::class.java.name && it.foreground && it.pid != 0
+            }
 
         fun start(context: Context, config: JSONObject) {
             require(config.getLong("until") > System.currentTimeMillis()) { "Punch-in session has ended." }
@@ -65,24 +72,34 @@ class AttendanceLocationService : Service(), LocationListener {
                     "Enable the Attendance tracking notification channel in app settings."
                 }
             }
-            context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString("config", config.toString()).commit()
-            try {
-                ContextCompat.startForegroundService(context, Intent(context, AttendanceLocationService::class.java))
-            } catch (error: Exception) {
-                context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().commit()
-                throw error
+            AttendanceServiceState(context).use { state ->
+                val refresh = samePunch(state.configuration(), config) && isForeground(context)
+                state.save(config)
+                if (refresh) return // The running service reloads the updated schedule and credential.
+                try {
+                    ContextCompat.startForegroundService(context, Intent(context, AttendanceLocationService::class.java))
+                } catch (error: Exception) {
+                    state.clear(config)
+                    throw error
+                }
             }
         }
 
         fun stop(context: Context) {
-            context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().clear().commit()
+            AttendanceServiceState(context).use { it.clear() }
             context.stopService(Intent(context, AttendanceLocationService::class.java))
         }
+
+        fun status(context: Context): String = if (!isForeground(context)) "STOPPED"
+            else AttendanceServiceState(context).use { it.status() }
     }
 
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var locations: LocationManager
+    private lateinit var state: AttendanceServiceState
     private var config: JSONObject? = null
+    private var trackingStatus = "STOPPED"
+    private var lastStartId = 0
     private var wakeLock: PowerManager.WakeLock? = null
     private var acquiring = false
     private var requestStartedNanos = 0L
@@ -93,11 +110,15 @@ class AttendanceLocationService : Service(), LocationListener {
     @Volatile private var nextUploadElapsed = 0L
     private val tick = object : Runnable {
         override fun run() {
-            val settings = config ?: return
+            val settings = state.configuration()
             val now = System.currentTimeMillis()
-            if (now >= settings.getLong("until")) {
-                stop(this@AttendanceLocationService)
+            if (settings == null || now >= settings.getLong("until")) {
+                stopSession(settings)
                 return
+            }
+            if (settings.toString() != config?.toString()) {
+                applyConfiguration(settings)
+                showNotification(samplingMessage(settings))
             }
             val from = settings.getLong("from")
             if (now >= from && !acquiring && SystemClock.elapsedRealtime() >= nextSampleElapsed) {
@@ -119,7 +140,7 @@ class AttendanceLocationService : Service(), LocationListener {
         } else {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
-            trackingStatus = "LOCATION_UNAVAILABLE"
+            updateStatus("LOCATION_UNAVAILABLE")
             showNotification("Location unavailable. Retrying; check GPS and location access.")
         }
     }
@@ -127,6 +148,7 @@ class AttendanceLocationService : Service(), LocationListener {
     override fun onCreate() {
         super.onCreate()
         locations = getSystemService(LOCATION_SERVICE) as LocationManager
+        state = AttendanceServiceState(this)
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
                 NotificationChannel(CHANNEL, "Attendance tracking", NotificationManager.IMPORTANCE_LOW)
@@ -135,41 +157,59 @@ class AttendanceLocationService : Service(), LocationListener {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val saved = getSharedPreferences(PREFS, MODE_PRIVATE).getString("config", null)
-        val next = saved?.let { JSONObject(it) }
+        lastStartId = startId
+        val next = state.configuration()
         if (next == null || !hasKioskCoordinates(next) || System.currentTimeMillis() >= next.getLong("until")) {
-            stop(this)
+            stopSession(next)
             return START_NOT_STICKY
         }
-        val previous = config
-        val sameSession = previous?.optString("ownerId") == next.getString("ownerId") &&
-            previous.optString("punchedAt") == next.getString("punchedAt")
-        val scheduleChanged = previous == null || previous.getLong("from") != next.getLong("from") ||
-            intervalMillis(previous) != intervalMillis(next)
-        config = next
-        val minutes = intervalMillis(next) / 60_000L
-        val notification = notification(
-            if (System.currentTimeMillis() < next.getLong("from")) "Waiting for the punch-in session to start."
-            else "GPS recording every $minutes min while punched in."
-        )
+        val notification = notification(samplingMessage(next))
         if (Build.VERSION.SDK_INT >= 29) {
             startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        wakeLock?.let { if (it.isHeld) it.release() }
-        wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
-            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:attendance").apply {
-                acquire((next.getLong("until") - System.currentTimeMillis()).coerceAtLeast(1))
-            }
+        applyConfiguration(next)
+        handler.removeCallbacks(tick)
+        handler.post(tick)
+        return START_STICKY
+    }
+
+    private fun applyConfiguration(next: JSONObject) {
+        val previous = config
+        val sameSession = samePunch(previous, next)
+        val scheduleChanged = previous == null || previous.getLong("from") != next.getLong("from") ||
+            intervalMillis(previous) != intervalMillis(next)
+        config = next
+        if (!sameSession || previous?.getLong("until") != next.getLong("until")) {
+            wakeLock?.let { if (it.isHeld) it.release() }
+            wakeLock = (getSystemService(POWER_SERVICE) as PowerManager)
+                .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "$packageName:attendance").apply {
+                    acquire((next.getLong("until") - System.currentTimeMillis()).coerceAtLeast(1))
+                }
+        }
         if (!sameSession || scheduleChanged) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + remainingInterval(next)
             trackingStatus = if (System.currentTimeMillis() < next.getLong("from")) "WAITING_FOR_SHIFT" else "WAITING_FOR_SAMPLE"
         }
-        handler.removeCallbacks(tick)
-        handler.post(tick)
-        return START_STICKY
+        state.setStatus(next, trackingStatus)
+    }
+
+    private fun samplingMessage(settings: JSONObject): String =
+        if (System.currentTimeMillis() < settings.getLong("from")) "Waiting for the punch-in session to start."
+        else "GPS recording every ${intervalMillis(settings) / 60_000L} min while punched in."
+
+    private fun updateStatus(status: String) {
+        trackingStatus = status
+        config?.let { state.setStatus(it, status) }
+    }
+
+    private fun stopSession(settings: JSONObject?) {
+        settings?.let { state.clear(it) }
+        config = null
+        finishFix()
+        stopSelf(lastStartId)
     }
 
     private fun remainingInterval(settings: JSONObject): Long = try {
@@ -193,7 +233,7 @@ class AttendanceLocationService : Service(), LocationListener {
     private fun requestFix() {
         acquiring = true
         requestStartedNanos = SystemClock.elapsedRealtimeNanos()
-        trackingStatus = "ACQUIRING"
+        updateStatus("ACQUIRING")
         bestFix = null
         handler.postDelayed(fixTimeout, FIX_TIMEOUT)
         var requested = false
@@ -236,7 +276,8 @@ class AttendanceLocationService : Service(), LocationListener {
 
     private fun persistFix(location: Location) {
         val settings = config ?: return
-        if (System.currentTimeMillis() >= settings.getLong("until")) {
+        val current = state.configuration()
+        if (current == null || !samePunch(settings, current) || System.currentTimeMillis() >= settings.getLong("until")) {
             finishFix()
             return
         }
@@ -245,12 +286,12 @@ class AttendanceLocationService : Service(), LocationListener {
             nextSampleElapsed = SystemClock.elapsedRealtime() +
                 (nextBoundary(settings, location.time) - System.currentTimeMillis()).coerceAtLeast(0)
             finishFix()
-            trackingStatus = "SAVED"
+            updateStatus("SAVED")
             uploadPending()
         } catch (error: Exception) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
-            trackingStatus = "SAVE_FAILED"
+            updateStatus("SAVE_FAILED")
             Log.e("AttendanceTracking", "Could not save GPS sample to SQLite", error)
             showNotification("App is running in background. Could not save location; retrying.")
         }
@@ -396,6 +437,7 @@ class AttendanceLocationService : Service(), LocationListener {
         handler.removeCallbacksAndMessages(null)
         finishFix()
         uploadWorker.shutdownNow()
+        state.close()
         wakeLock?.let { if (it.isHeld) it.release() }
         stopForeground(STOP_FOREGROUND_REMOVE)
         trackingStatus = "STOPPED"
