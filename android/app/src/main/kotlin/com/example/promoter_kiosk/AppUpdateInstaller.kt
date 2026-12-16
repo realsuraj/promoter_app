@@ -23,7 +23,13 @@ internal class AppUpdateInstaller(private val activity: Activity) {
         MethodChannel(messenger, "promoter_kiosk/app_updates").setMethodCallHandler { call, result ->
             try {
                 when (call.method) {
-                    "installedBuild" -> result.success(installedBuild())
+                    "installedVersion" -> {
+                        val info = installedPackage()
+                        result.success(mapOf(
+                            "version" to info.versionName,
+                            "build" to PackageInfoCompat.getLongVersionCode(info).toString()
+                        ))
+                    }
                     "installedApkPath" -> result.success(activity.applicationInfo.sourceDir)
                     "takeInstalledUpdate" -> result.success(takeInstalledUpdate())
                     "prepareInstall" -> result.success(prepareInstall())

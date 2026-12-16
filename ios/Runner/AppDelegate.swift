@@ -12,5 +12,21 @@ import UIKit
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
+    if let registrar = engineBridge.pluginRegistry.registrar(forPlugin: "InstalledAppVersion") {
+      let channel = FlutterMethodChannel(name: "promoter_kiosk/app_updates",
+                                         binaryMessenger: registrar.messenger())
+      channel.setMethodCallHandler { call, result in
+        guard call.method == "installedVersion" else {
+          result(FlutterMethodNotImplemented)
+          return
+        }
+        guard let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String else {
+          result(nil)
+          return
+        }
+        result(["version": version, "build": build])
+      }
+    }
   }
 }

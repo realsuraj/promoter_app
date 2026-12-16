@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'apk_patch.dart';
+import 'app_version.dart';
 
 const _repository = 'realsuraj/promoter_app';
 const _apkName = 'Promoter-Presence.apk';
@@ -33,11 +34,13 @@ class AndroidAppRelease {
   final String? _baseDigest;
 
   bool get hasPatch => _patch != null;
+  AppVersion get appVersion => AppVersion(version, build.toString());
 
   static AndroidAppRelease? fromGitHub(
     Map<String, dynamic> release,
-    int installedBuild,
-  ) {
+    int installedBuild, {
+    bool includeCurrentOrOlder = false,
+  }) {
     if (release['draft'] != false || release['prerelease'] != false) {
       return null;
     }
@@ -47,7 +50,9 @@ class AndroidAppRelease {
     final match = RegExp(r'^v(\d+\.\d+\.\d+)\+([1-9]\d*)$').firstMatch(tag);
     if (match == null) return null;
     final build = int.tryParse(match.group(2)!);
-    if (build == null || build <= installedBuild || build > 2100000000) {
+    if (build == null ||
+        build > 2100000000 ||
+        (!includeCurrentOrOlder && build <= installedBuild)) {
       return null;
     }
 
@@ -131,14 +136,23 @@ class GitHubAppUpdates {
   final Dio _http;
   final Future<Directory> Function() _cacheDirectory;
 
-  Future<AndroidAppRelease?> check() async {
-    final build = await _android.invokeMethod<int>('installedBuild');
-    if (build == null) throw StateError('Android version code is unavailable');
+  Future<AndroidAppRelease> check(int installedBuild) async {
     final response = await _http.get<Map<String, dynamic>>(
       'https://api.github.com/repos/$_repository/releases/latest',
       options: Options(headers: {'Accept': 'application/vnd.github+json'}),
     );
-    return AndroidAppRelease.fromGitHub(response.data!, build);
+    final metadata = response.data;
+    final release =
+        metadata == null
+            ? null
+            : AndroidAppRelease.fromGitHub(
+              metadata,
+              installedBuild,
+              includeCurrentOrOlder: true,
+            );
+    if (release == null)
+      throw StateError('Android release metadata is unavailable');
+    return release;
   }
 
   Future<bool> prepareInstall() async =>

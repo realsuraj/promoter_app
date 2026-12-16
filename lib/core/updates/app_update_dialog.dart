@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
+import 'app_version.dart';
 import 'github_app_updates.dart';
 
 class AppUpdateDialog extends StatefulWidget {
@@ -9,10 +10,12 @@ class AppUpdateDialog extends StatefulWidget {
     super.key,
     required this.updates,
     required this.release,
+    required this.installedVersion,
   });
 
   final GitHubAppUpdates updates;
   final AndroidAppRelease release;
+  final AppVersion? installedVersion;
 
   @override
   State<AppUpdateDialog> createState() => _AppUpdateDialogState();
@@ -110,8 +113,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Install version ${widget.release.version} to continue using Promoter UDI.',
+            'Installed version: ${widget.installedVersion?.label ?? 'Unavailable'}',
           ),
+          Text('Latest Android version: ${widget.release.appVersion.label}'),
           if (_working) ...[
             const SizedBox(height: 16),
             LinearProgressIndicator(value: _progress),

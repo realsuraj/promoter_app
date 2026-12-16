@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
+import '../../../core/updates/app_version.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
 import '../../attendance/presentation/coordinate_approval_badge.dart';
@@ -19,9 +20,14 @@ import 'promoter_photo_gallery.dart';
 import 'promoter_photo_upload.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, this.onCheckForUpdates});
+  const ProfileScreen({
+    super.key,
+    this.onCheckForUpdates,
+    this.installedVersion,
+  });
 
   final VoidCallback? onCheckForUpdates;
+  final Future<AppVersion?>? installedVersion;
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -454,6 +460,27 @@ class _ProfileScreenState extends State<ProfileScreen>
           'Export all',
           () => _export(ExportDataType.all),
         ),
+        if (widget.installedVersion case final installedVersion?)
+          FutureBuilder<AppVersion?>(
+            future: installedVersion,
+            builder:
+                (context, snapshot) => ListTile(
+                  leading: const Icon(
+                    Icons.info_outline,
+                    color: loackerAccent,
+                    size: 22,
+                  ),
+                  title: const Text('App version'),
+                  subtitle: Text(
+                    snapshot.connectionState == ConnectionState.done
+                        ? snapshot.data?.label ?? 'Unavailable'
+                        : 'Loading…',
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 16),
+                  minLeadingWidth: 22,
+                  horizontalTitleGap: 12,
+                ),
+          ),
         if (widget.onCheckForUpdates case final checkForUpdates?)
           _settingTile(
             Icons.system_update,

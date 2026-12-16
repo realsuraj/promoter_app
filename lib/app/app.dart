@@ -12,6 +12,7 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 import '../core/network/api_client.dart';
 import '../core/security/token_store.dart';
 import '../core/updates/app_update_dialog.dart';
+import '../core/updates/app_version.dart';
 import '../core/updates/github_app_updates.dart';
 import '../features/attendance/data/attendance_tracking_service.dart';
 import '../features/authentication/data/offline_access_service.dart';
@@ -47,18 +48,21 @@ class _PromoterAppState extends State<PromoterApp> {
   SharedMediaFile? _pendingSharedFile;
   bool _handlingSharedFile = false;
   late final GitHubAppUpdates? _updates;
+  late final Future<AppVersion?> _installedVersion;
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   AppLifecycleListener? _updateLifecycle;
   DateTime? _lastUpdateCheck;
   AndroidAppRelease? _pendingUpdate;
   bool _reportedInstalledUpdate = false;
   bool _checkingForUpdate = false;
+  bool _manualVersionCheck = false;
   bool _updateDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
     _updates = Platform.isAndroid ? GitHubAppUpdates() : null;
+    _installedVersion = AppVersion.installed();
     _authCubit = AuthCubit(
       AuthRepositoryImpl(
         api: context.read<ApiClient>(),
@@ -144,6 +148,7 @@ class _PromoterAppState extends State<PromoterApp> {
                   path: '/profile',
                   builder:
                       (context, state) => ProfileScreen(
+                        installedVersion: _installedVersion,
                         onCheckForUpdates:
                             _updates == null
                                 ? null
@@ -188,12 +193,9 @@ class _PromoterAppState extends State<PromoterApp> {
 
   Future<void> _checkForUpdates({bool manual = false}) async {
     final updates = _updates;
-    if (!mounted ||
-        updates == null ||
-        _checkingForUpdate ||
-        _updateDialogOpen) {
-      return;
-    }
+    if (!mounted || updates == null || _updateDialogOpen) return;
+    if (manual) _manualVersionCheck = true;
+    if (_checkingForUpdate) return;
     final pending = _pendingUpdate;
     if (!manual && pending != null) {
       await _showUpdate(pending);
@@ -208,32 +210,68 @@ class _PromoterAppState extends State<PromoterApp> {
     }
     _lastUpdateCheck = now;
     _checkingForUpdate = true;
+    AppVersion? installed;
     try {
       if (!_reportedInstalledUpdate) {
         _reportedInstalledUpdate = true;
         await _reportInstalledUpdate(updates);
       }
-      final release = await updates.check();
+      installed = await _installedVersion;
+      final build = int.tryParse(installed?.build ?? '');
+      if (build == null) {
+        throw StateError('Installed Android build is unavailable');
+      }
+      final release = await updates.check(build);
       if (!mounted) return;
-      if (release != null) {
+      if (release.build > build) {
         _pendingUpdate = release;
         await _showUpdate(release);
-      } else if (manual) {
-        _messenger.currentState?.showSnackBar(
-          const SnackBar(content: Text('You are up to date.')),
-        );
+      } else {
+        _pendingUpdate = null;
+        if (_manualVersionCheck) {
+          await _showVersionStatus(
+            installed: installed,
+            latest: release.appVersion,
+          );
+        }
       }
     } catch (_) {
-      if (mounted && manual) {
-        _messenger.currentState?.showSnackBar(
-          const SnackBar(
-            content: Text('Could not check for updates. Try again.'),
-          ),
+      if (mounted && _manualVersionCheck) {
+        await _showVersionStatus(
+          installed: installed ?? await _installedVersion,
         );
       }
     } finally {
       _checkingForUpdate = false;
+      _manualVersionCheck = false;
     }
+  }
+
+  Future<void> _showVersionStatus({
+    AppVersion? installed,
+    AppVersion? latest,
+  }) async {
+    if (!mounted) return;
+    final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
+    if (dialogContext == null) return;
+    await showDialog<void>(
+      context: dialogContext,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('App updates'),
+            content: Text(
+              'Installed version: ${installed?.label ?? 'Unavailable'}\n'
+              'Latest Android version: ${latest?.label ?? 'Could not check'}\n\n'
+              '${latest == null ? 'Try checking again.' : 'No newer update is available.'}',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: const Text('Close'),
+              ),
+            ],
+          ),
+    );
   }
 
   Future<void> _reportInstalledUpdate(GitHubAppUpdates updates) async {
@@ -247,6 +285,8 @@ class _PromoterAppState extends State<PromoterApp> {
 
   Future<void> _showUpdate(AndroidAppRelease release) async {
     final updates = _updates;
+    final installed = await _installedVersion;
+    if (!mounted) return;
     final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
     if (_updateDialogOpen ||
         updates == null ||
@@ -260,7 +300,12 @@ class _PromoterAppState extends State<PromoterApp> {
       await showDialog<void>(
         context: dialogContext,
         barrierDismissible: false,
-        builder: (_) => AppUpdateDialog(updates: updates, release: release),
+        builder:
+            (_) => AppUpdateDialog(
+              updates: updates,
+              release: release,
+              installedVersion: installed,
+            ),
       );
     } finally {
       _updateDialogOpen = false;

@@ -5,6 +5,7 @@ import 'package:cryptography/cryptography.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:promoter_kiosk/core/updates/app_version.dart';
 import 'package:promoter_kiosk/core/updates/github_app_updates.dart';
 
 void main() {
@@ -44,6 +45,41 @@ void main() {
       isNull,
     );
   });
+
+  test('reads the installed version name and build from the device', () async {
+    const channel = MethodChannel('promoter_kiosk/app_updates');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      expect(call.method, 'installedVersion');
+      return {'version': '0.10.0', 'build': '10'};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    expect((await AppVersion.installed())?.label, '0.10.0 (build 10)');
+  });
+
+  test(
+    'checks the published version even when the installed build is current',
+    () async {
+      final http = Dio();
+      http.interceptors.add(
+        InterceptorsWrapper(
+          onRequest:
+              (options, handler) => handler.resolve(
+                Response(
+                  requestOptions: options,
+                  data: release(),
+                  statusCode: 200,
+                ),
+              ),
+        ),
+      );
+      final updates = GitHubAppUpdates(http: http);
+      addTearDown(updates.close);
+      final latest = await updates.check(10);
+      expect(latest.appVersion.label, '0.10.0 (build 10)');
+    },
+  );
 
   test('requires the release APK and digest from the expected repository', () {
     for (final invalidField

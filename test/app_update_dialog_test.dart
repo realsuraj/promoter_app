@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promoter_kiosk/core/updates/app_update_dialog.dart';
+import 'package:promoter_kiosk/core/updates/app_version.dart';
 import 'package:promoter_kiosk/core/updates/github_app_updates.dart';
 
 void main() {
@@ -43,6 +44,7 @@ void main() {
                             (_) => AppUpdateDialog(
                               updates: updates,
                               release: release,
+                              installedVersion: const AppVersion('0.1.1', '2'),
                             ),
                       ),
                   child: const Text('Show update'),
@@ -55,7 +57,11 @@ void main() {
     await tester.tap(find.text('Show update'));
     await tester.pumpAndSettle();
     expect(find.text('App update required'), findsOneWidget);
-    expect(find.textContaining('version 0.1.2'), findsOneWidget);
+    expect(find.text('Installed version: 0.1.1 (build 2)'), findsOneWidget);
+    expect(
+      find.text('Latest Android version: 0.1.2 (build 3)'),
+      findsOneWidget,
+    );
     await tester.tap(find.text('Download full APK'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Allow installs'), findsOneWidget);
