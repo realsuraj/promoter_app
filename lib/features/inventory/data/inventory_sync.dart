@@ -12,6 +12,7 @@ typedef InventoryState =
     ({
       InventorySnapshot? snapshot,
       List<InventoryCount> entries,
+      Map<String, String> imageUrls,
       bool online,
       String? error,
     });
@@ -47,18 +48,28 @@ class InventorySync {
       return (
         snapshot: null,
         entries: const <InventoryCount>[],
+        imageUrls: const <String, String>{},
         online: false,
         error: 'Sign in online to view and submit inventory counts.',
       );
     }
     final storage = await queue;
     final cached = await storage.readSnapshot(owner, _snapshotKey);
+    final catalog =
+        cached == null
+            ? const <Map<String, Object?>>[]
+            : await storage.products(owner);
     return (
       snapshot:
           cached is Map<String, dynamic>
               ? InventorySnapshot.fromJson(cached)
               : null,
       entries: await storage.inventoryCounts.entries(owner),
+      imageUrls: {
+        for (final row in catalog)
+          if (row['image_url'] case final String url)
+            row['product_id'] as String: url,
+      },
       online: _onlineOwner == owner,
       error: _errorOwner == owner ? _error : null,
     );
@@ -68,7 +79,14 @@ class InventorySync {
     String owner,
     InventorySnapshot snapshot,
     InventoryCount entry,
+  ) => stageCounts(owner, snapshot, [entry]);
+
+  Future<void> stageCounts(
+    String owner,
+    InventorySnapshot snapshot,
+    List<InventoryCount> entries,
   ) async {
+    if (entries.isEmpty) return;
     if (await _owner() != owner)
       throw StateError('Your session changed. Reopen inventory.');
     if (!snapshot.canCountAt(DateTime.now())) {
@@ -77,11 +95,15 @@ class InventorySync {
       );
     }
     final storage = await queue;
-    if (entry.balance == InventoryBalance.kiosk &&
+    if (entries.any((entry) => entry.balance == InventoryBalance.kiosk) &&
         (await storage.pending(owner)).isNotEmpty) {
       throw StateError('Sync pending sales before counting kiosk stock.');
     }
-    await storage.inventoryCounts.add(owner, entry);
+    if (entries.length == 1) {
+      await storage.inventoryCounts.add(owner, entries.single);
+    } else {
+      await storage.inventoryCounts.addAll(owner, entries);
+    }
     _notify();
   }
 

@@ -217,13 +217,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
       expect(find.textContaining('20 loose minis'), findsOneWidget);
-      await tester.tap(find.text('Edit stock'));
+      await tester.tap(find.text('View stock'));
       await tester.pumpAndSettle();
       expect(find.text('Cremkakao'), findsNothing);
       expect(find.text('Kiosk minis: 8'), findsOneWidget);
-      await tester.tap(find.text('Edit loose units'));
+      await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
       await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextField), '14');
+      await tester.enterText(
+        find.byKey(const ValueKey(InventoryBalance.loose)),
+        '14',
+      );
       await tester.pumpAndSettle();
       await tester.tap(find.text('Save count'));
       await tester.pumpAndSettle();
@@ -235,7 +238,7 @@ void main() {
     },
   );
 
-  testWidgets('a product shortcut shows each editable stock balance together', (
+  testWidgets('a product shortcut opens the selected stock form directly', (
     tester,
   ) async {
     await _openInventory(tester, true, productId: 'mini');
@@ -244,9 +247,17 @@ void main() {
     expect(find.text('Kiosk minis: 8'), findsOneWidget);
     expect(find.text('Sealed boxes: 2'), findsOneWidget);
     expect(find.text('Loose units: 20'), findsOneWidget);
-    expect(find.text('Edit kiosk minis'), findsOneWidget);
-    expect(find.text('Edit sealed boxes'), findsOneWidget);
-    expect(find.text('Edit loose units'), findsOneWidget);
+    await tester.tap(find.widgetWithText(TextButton, 'Edit'));
+    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey(InventoryBalance.kiosk)), findsOneWidget);
+    expect(find.byType(TextField), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sealed boxes'), findsOneWidget);
+    expect(find.text('Loose units'), findsOneWidget);
+    expect(find.text('Kiosk minis'), findsNothing);
   });
 
   testWidgets('a loose count starts blank and saves independently of boxes', (
@@ -255,19 +266,23 @@ void main() {
     final api = await _openInventory(tester, true);
     await tester.tap(find.text('Back office'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit loose units').first);
+    await tester.tap(find.text('Edit').first);
     await tester.pumpAndSettle();
-    final field = find.byType(TextField);
+    final field = find.byKey(const ValueKey(InventoryBalance.loose));
     expect(field, findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save count'))
+          .onPressed,
       isNull,
     );
     await tester.enterText(field, '12.5');
     await tester.pumpAndSettle();
     expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save count'))
+          .onPressed,
       isNull,
     );
     await tester.enterText(field, '0');
@@ -288,7 +303,11 @@ void main() {
       find.text('Promoter counts can be saved on Mondays (IST).'),
       findsOneWidget,
     );
-    final button = find.widgetWithText(TextButton, 'Edit kiosk minis').first;
-    expect(tester.widget<TextButton>(button).onPressed, isNull);
+    final kioskButton = find.widgetWithText(TextButton, 'Edit').first;
+    expect(tester.widget<TextButton>(kioskButton).onPressed, isNull);
+    await tester.tap(find.text('Back office'));
+    await tester.pumpAndSettle();
+    final button = find.widgetWithText(OutlinedButton, 'Edit').first;
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });
 }

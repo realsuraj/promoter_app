@@ -45,6 +45,7 @@ class _PromoterAppState extends State<PromoterApp> {
   late final AuthCubit _authCubit;
   late final StreamSubscription<AuthState> _authSubscription;
   StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
+  Timer? _updateCheckTimer;
   SharedMediaFile? _pendingSharedFile;
   bool _handlingSharedFile = false;
   late final GitHubAppUpdates? _updates;
@@ -172,6 +173,7 @@ class _PromoterAppState extends State<PromoterApp> {
       _router.refresh();
       unawaited(_processPendingSharedFile());
     });
+    _router.routerDelegate.addListener(_onRouteChanged);
     _shareSubscription = ReceiveSharingIntent.instance.getMediaStream().listen(
       _handleSharedFiles,
     );
@@ -183,6 +185,12 @@ class _PromoterAppState extends State<PromoterApp> {
     );
     if (_updates != null) {
       _updateLifecycle = AppLifecycleListener(onResume: _checkForUpdates);
+      _updateCheckTimer = Timer.periodic(const Duration(minutes: 30), (_) {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          _checkForUpdates();
+        }
+      });
       WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdates());
     }
   }
@@ -190,12 +198,20 @@ class _PromoterAppState extends State<PromoterApp> {
   @override
   void dispose() {
     _updateLifecycle?.dispose();
+    _updateCheckTimer?.cancel();
     _updates?.close();
     _authSubscription.cancel();
+    _router.routerDelegate.removeListener(_onRouteChanged);
     _shareSubscription?.cancel();
     _authCubit.close();
     _router.dispose();
     super.dispose();
+  }
+
+  void _onRouteChanged() {
+    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+      unawaited(_checkForUpdates());
+    }
   }
 
   Future<void> _checkForUpdates({bool manual = false}) async {

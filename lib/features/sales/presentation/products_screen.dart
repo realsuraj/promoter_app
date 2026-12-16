@@ -159,7 +159,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                         product: product,
                         stock: stock[id],
                         online: inventory?.online ?? false,
-                        onEdit: id == null ? null : () => _openInventory(id),
+                        onTap: id == null ? null : () => _openInventory(id),
                       ),
                     );
                   }),
@@ -177,12 +177,12 @@ class _ProductCard extends StatelessWidget {
   const _ProductCard({
     required this.product,
     this.stock,
-    this.onEdit,
+    this.onTap,
     required this.online,
   });
   final Map<String, Object?> product;
   final InventoryProduct? stock;
-  final VoidCallback? onEdit;
+  final VoidCallback? onTap;
   final bool online;
 
   @override
@@ -192,59 +192,61 @@ class _ProductCard extends StatelessWidget {
     final kioskCount = current?.kioskStock ?? storedCount;
     final label =
         current == null || !online ? 'Saved kiosk stock' : 'Kiosk stock';
-    return LoackerCard(
-      padding: const EdgeInsets.all(12),
-      child: Row(
-        children: [
-          LoackerProductImage(
-            imageUrl: product['image_url']?.toString(),
-            size: 48,
-            fit: BoxFit.contain,
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Tooltip(
-                  message: product['name']?.toString() ?? 'Product',
-                  child: Text(
-                    product['name']?.toString() ?? 'Product',
-                    maxLines: 1,
-                    softWrap: false,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      height: 1.3,
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(17),
+      child: LoackerCard(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            LoackerProductImage(
+              imageUrl: product['image_url']?.toString(),
+              size: 48,
+              fit: BoxFit.contain,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Tooltip(
+                    message: product['name']?.toString() ?? 'Product',
+                    child: Text(
+                      product['name']?.toString() ?? 'Product',
+                      maxLines: 1,
+                      softWrap: false,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        height: 1.3,
+                      ),
                     ),
                   ),
-                ),
-                const SizedBox(height: 3),
-                Text(
-                  kioskCount == null
-                      ? 'Kiosk stock unavailable'
-                      : '$label: $kioskCount ${current?.unit ?? 'units'}',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: kioskCount == 0 ? loackerAccent : null,
-                  ),
-                ),
-                if (current != null && current.hasBackOfficeStock)
+                  const SizedBox(height: 3),
                   Text(
-                    '${online ? 'Back office' : 'Saved back office'}: '
-                    '${current.unitsPerBox == null ? '' : '${current.boxes} sealed boxes · '}'
-                    '${current.looseUnits} loose ${current.unit}',
-                    style: const TextStyle(fontSize: 12),
+                    kioskCount == null
+                        ? 'Kiosk stock unavailable'
+                        : '$label: $kioskCount ${current?.unit ?? 'units'}',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: kioskCount == 0 ? loackerAccent : null,
+                    ),
                   ),
-              ],
+                  if (current != null && current.hasBackOfficeStock)
+                    Text(
+                      '${online ? 'Back office' : 'Saved back office'}: '
+                      '${current.unitsPerBox == null ? '' : '${current.boxes} sealed boxes · '}'
+                      '${current.looseUnits} loose ${current.unit}',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                ],
+              ),
             ),
-          ),
-          if (onEdit != null)
-            TextButton(onPressed: onEdit, child: const Text('Edit stock')),
-        ],
+          ],
+        ),
       ),
     );
   }

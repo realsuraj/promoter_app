@@ -62,42 +62,37 @@ class _InventoryScreenState extends State<InventoryScreen> {
   Future<void> _edit(
     InventorySnapshot inventory,
     InventoryProduct product,
-    InventoryBalance balance,
+    Set<InventoryBalance> balances,
   ) async {
-    final tokens = context.read<TokenStore>();
-    final owner = await tokens.userId();
+    final owner = await context.read<TokenStore>().userId();
     if (!mounted || owner == null) return;
 
     final saved = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder:
-          (context) => _CountDialog(
-            title: product.name,
+          (_) => _CountDialog(
+            product: product,
             location: inventory.locationName,
-            balance: balance,
-            current: product.count(balance),
+            balances: balances,
             onSave:
-                (submissionId, count) => _sync.stage(
-                  owner,
-                  inventory,
-                  InventoryCount(
-                    id: submissionId,
-                    locationId: inventory.locationId,
-                    product: product,
-                    balance: balance,
-                    quantity: count,
-                  ),
-                ),
+                (counts) => _sync.stageCounts(owner, inventory, [
+                  for (final entry in counts.entries)
+                    InventoryCount(
+                      id: const Uuid().v4(),
+                      locationId: inventory.locationId,
+                      product: product,
+                      balance: entry.key,
+                      quantity: entry.value,
+                    ),
+                ]),
           ),
     );
-    if (!mounted) return;
-    if (saved == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Count saved on this phone.')),
-      );
-      await _refresh();
-    }
+    if (!mounted || saved != true) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(content: Text('Inventory saved on this phone.')),
+    );
+    await _refresh();
   }
 
   @override
@@ -232,48 +227,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ),
                 ),
               for (final product in products)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 10),
-                  child: LoackerCard(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          product.name,
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (product.sku.isNotEmpty) Text(product.sku),
-                        if (productId != null || !_backOffice)
-                          _balance(
-                            inventory,
-                            product,
-                            InventoryBalance.kiosk,
-                            entries,
-                            canEdit,
-                          ),
-                        if ((productId != null || _backOffice) &&
-                            product.hasBackOfficeStock) ...[
-                          if (product.unitsPerBox case final int size) ...[
-                            Text('$size ${product.unit} per sealed box'),
-                            _balance(
-                              inventory,
-                              product,
-                              InventoryBalance.boxes,
-                              entries,
-                              canEdit,
-                            ),
-                          ],
-                          _balance(
-                            inventory,
-                            product,
-                            InventoryBalance.loose,
-                            entries,
-                            canEdit,
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
+                _productCard(
+                  context,
+                  inventory,
+                  product,
+                  entries,
+                  canEdit,
+                  state.imageUrls[product.id],
                 ),
             ],
           ),
@@ -282,53 +242,118 @@ class _InventoryScreenState extends State<InventoryScreen> {
     ),
   );
 
-  Widget _balance(
+  Widget _productCard(
+    BuildContext context,
     InventorySnapshot inventory,
     InventoryProduct product,
-    InventoryBalance balance,
     List<InventoryCount> entries,
     bool canEdit,
+    String? imageUrl,
   ) {
-    final count = product.count(balance);
-    final label =
-        balance == InventoryBalance.kiosk && product.isMini
-            ? 'Kiosk minis'
-            : balance.label;
-    return Row(
-      children: [
-        Expanded(child: Text('$label: $count')),
-        TextButton(
-          onPressed:
-              canEdit &&
-                      !entries.any(
-                        (entry) =>
-                            entry.locationId == inventory.locationId &&
-                            entry.product.id == product.id &&
-                            entry.balance == balance,
-                      )
-                  ? () => _edit(inventory, product, balance)
-                  : null,
-          child: Text('Edit ${label.toLowerCase()}'),
+    final showDetail = widget.productId != null;
+    final showBackOffice =
+        (_backOffice || showDetail) && product.hasBackOfficeStock;
+    final pending = {
+      for (final entry in entries)
+        if (entry.locationId == inventory.locationId &&
+            entry.product.id == product.id)
+          entry.balance,
+    };
+    final backOfficeBalances = {
+      if (product.unitsPerBox != null) InventoryBalance.boxes,
+      InventoryBalance.loose,
+    }..removeAll(pending);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: LoackerCard(
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LoackerProductImage(
+              imageUrl: imageUrl,
+              size: 62,
+              fit: BoxFit.contain,
+            ),
+            const SizedBox(width: 14),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    product.name,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
+                  if (product.sku.isNotEmpty) Text(product.sku),
+                  const SizedBox(height: 8),
+                  if (showDetail || !_backOffice)
+                    Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            'Kiosk ${product.unit}: ${product.kioskStock}',
+                          ),
+                        ),
+                        TextButton.icon(
+                          onPressed:
+                              canEdit &&
+                                      !pending.contains(InventoryBalance.kiosk)
+                                  ? () => _edit(inventory, product, {
+                                    InventoryBalance.kiosk,
+                                  })
+                                  : null,
+                          icon: const Icon(Icons.edit_outlined, size: 16),
+                          label: const Text('Edit'),
+                        ),
+                      ],
+                    ),
+                  if (showBackOffice) ...[
+                    if (showDetail) ...[
+                      const SizedBox(height: 8),
+                      const Text('Back office'),
+                    ],
+                    if (product.unitsPerBox case final int size) ...[
+                      Text('Sealed boxes: ${product.boxes}'),
+                      Text('$size ${product.unit} per sealed box'),
+                    ],
+                    Text('Loose units: ${product.looseUnits}'),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: OutlinedButton.icon(
+                        onPressed:
+                            canEdit && backOfficeBalances.isNotEmpty
+                                ? () => _edit(
+                                  inventory,
+                                  product,
+                                  backOfficeBalances,
+                                )
+                                : null,
+                        icon: const Icon(Icons.edit_outlined, size: 16),
+                        label: const Text('Edit'),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
         ),
-      ],
+      ),
     );
   }
 }
 
 class _CountDialog extends StatefulWidget {
   const _CountDialog({
-    required this.title,
+    required this.product,
     required this.location,
-    required this.balance,
-    required this.current,
+    required this.balances,
     required this.onSave,
   });
 
-  final String title;
+  final InventoryProduct product;
   final String location;
-  final InventoryBalance balance;
-  final int current;
-  final Future<void> Function(String submissionId, int count) onSave;
+  final Set<InventoryBalance> balances;
+  final Future<void> Function(Map<InventoryBalance, int>) onSave;
 
   @override
   State<_CountDialog> createState() => _CountDialogState();
@@ -336,32 +361,34 @@ class _CountDialog extends StatefulWidget {
 
 class _CountDialogState extends State<_CountDialog> {
   static final _wholeNumber = RegExp(r'^[0-9]+$');
-  final _quantity = TextEditingController();
+  final _inputs = <InventoryBalance, String>{};
   bool _saving = false;
   String? _error;
-  int? _submittedQuantity;
-  String? _submissionId;
 
-  int? get _validQuantity {
-    final input = _quantity.text;
+  int? _quantity(String input) {
     if (!_wholeNumber.hasMatch(input)) return null;
-    final count = int.tryParse(input, radix: 10);
+    final count = int.tryParse(input);
     return count != null && count <= 2147483647 ? count : null;
   }
 
+  Map<InventoryBalance, int> get _counts => {
+    for (final entry in _inputs.entries)
+      if (_quantity(entry.value) case final count?) entry.key: count,
+  };
+
+  bool get _hasInvalidCount => _inputs.values.any(
+    (value) => value.isNotEmpty && _quantity(value) == null,
+  );
+
   Future<void> _save() async {
-    final count = _validQuantity;
-    if (count == null || _saving) return;
-    if (_submittedQuantity != count) {
-      _submittedQuantity = count;
-      _submissionId = const Uuid().v4();
-    }
+    final counts = _counts;
+    if (counts.isEmpty || _hasInvalidCount || _saving) return;
     setState(() {
       _error = null;
       _saving = true;
     });
     try {
-      await widget.onSave(_submissionId!, count);
+      await widget.onSave(counts);
       if (mounted) Navigator.of(context).pop(true);
     } catch (error) {
       if (mounted) {
@@ -373,69 +400,79 @@ class _CountDialogState extends State<_CountDialog> {
     }
   }
 
-  @override
-  void dispose() {
-    _quantity.dispose();
-    super.dispose();
-  }
+  String _label(InventoryBalance balance) =>
+      balance == InventoryBalance.kiosk && widget.product.isMini
+          ? 'Kiosk minis'
+          : balance.label;
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_saving,
-    child: AlertDialog(
-      title: Text(widget.title),
-      scrollable: true,
-      content: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(widget.location),
-          const SizedBox(height: 8),
-          Text(
-            'Current ${widget.balance.label.toLowerCase()}: ${widget.current}',
-          ),
-          const SizedBox(height: 12),
-          TextField(
-            controller: _quantity,
-            autofocus: true,
-            enabled: !_saving,
-            keyboardType: TextInputType.number,
-            decoration: InputDecoration(
-              labelText: 'Counted ${widget.balance.label.toLowerCase()}',
-              helperText: 'This replaces the current count.',
-              errorText:
-                  _quantity.text.isNotEmpty && _validQuantity == null
-                      ? 'Enter a whole number up to 2,147,483,647.'
-                      : null,
-            ),
-            onChanged: (_) => setState(() => _error = null),
-          ),
-          if (_error != null)
-            Padding(
-              padding: const EdgeInsets.only(top: 12),
-              child: Text(
-                _error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+  Widget build(BuildContext context) {
+    final counts = _counts;
+    return PopScope(
+      canPop: !_saving,
+      child: AlertDialog(
+        title: Text(widget.product.name),
+        scrollable: true,
+        content: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(widget.location),
+            if (widget.balances.length > 1)
+              const Text('Leave a field blank to keep its current count.'),
+            for (final balance in widget.balances)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: TextField(
+                  key: ValueKey(balance),
+                  autofocus: balance == widget.balances.first,
+                  enabled: !_saving,
+                  keyboardType: TextInputType.number,
+                  decoration: InputDecoration(
+                    labelText: _label(balance),
+                    helperText:
+                        'Current count: ${widget.product.count(balance)}',
+                    errorText:
+                        (_inputs[balance]?.isNotEmpty ?? false) &&
+                                !counts.containsKey(balance)
+                            ? 'Enter a whole number up to 2,147,483,647.'
+                            : null,
+                  ),
+                  onChanged:
+                      (value) => setState(() {
+                        _inputs[balance] = value;
+                        _error = null;
+                      }),
+                ),
               ),
+            if (_error case final error?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  error,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed:
+                _saving || counts.isEmpty || _hasInvalidCount ? null : _save,
+            child: Text(
+              _saving
+                  ? 'Saving…'
+                  : counts.length == 1 && counts.values.single == 0
+                  ? 'Save count of 0'
+                  : 'Save count',
             ),
+          ),
         ],
       ),
-      actions: [
-        TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
-          child: const Text('Cancel'),
-        ),
-        FilledButton(
-          onPressed: _saving || _validQuantity == null ? null : _save,
-          child: Text(
-            _saving
-                ? 'Saving…'
-                : _validQuantity == 0
-                ? 'Save count of 0'
-                : 'Save count',
-          ),
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }

@@ -62,22 +62,43 @@ class InventoryCounts {
 
   Future<void> add(String owner, InventoryCount entry) async {
     try {
-      await _db.insert('inventory_counts', {
-        'id': entry.id,
-        'owner_id': owner,
-        'location_id': entry.locationId,
-        'product_id': entry.product.id,
-        'product_json': jsonEncode(entry.product.toJson()),
-        'balance': entry.balance.name,
-        'quantity': entry.quantity,
-      });
+      await _insert(_db, owner, entry);
     } on DatabaseException catch (error) {
-      if (!error.isUniqueConstraintError()) rethrow;
-      throw StateError(
-        'This balance already has a saved count waiting for sync or review.',
-      );
+      if (error.isUniqueConstraintError()) throw _duplicateCount();
+      rethrow;
     }
   }
+
+  Future<void> addAll(String owner, List<InventoryCount> entries) async {
+    try {
+      await _db.transaction((transaction) async {
+        for (final entry in entries) {
+          await _insert(transaction, owner, entry);
+        }
+      });
+    } on DatabaseException catch (error) {
+      if (error.isUniqueConstraintError()) throw _duplicateCount();
+      rethrow;
+    }
+  }
+
+  StateError _duplicateCount() => StateError(
+    'This balance already has a saved count waiting for sync or review.',
+  );
+
+  Future<int> _insert(
+    DatabaseExecutor db,
+    String owner,
+    InventoryCount entry,
+  ) => db.insert('inventory_counts', {
+    'id': entry.id,
+    'owner_id': owner,
+    'location_id': entry.locationId,
+    'product_id': entry.product.id,
+    'product_json': jsonEncode(entry.product.toJson()),
+    'balance': entry.balance.name,
+    'quantity': entry.quantity,
+  });
 
   Future<void> review(String owner, String id, String message) async {
     await _db.update(
