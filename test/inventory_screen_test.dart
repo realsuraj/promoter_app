@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:go_router/go_router.dart';
 import 'package:promoter_kiosk/core/network/api_client.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/features/inventory/domain/inventory.dart';
@@ -11,6 +12,7 @@ import 'package:promoter_kiosk/features/inventory/presentation/inventory_screen.
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
 import 'package:promoter_kiosk/features/sales/data/sales_orders.dart';
 import 'package:promoter_kiosk/features/sales/presentation/products_revision.dart';
+import 'package:promoter_kiosk/features/sales/presentation/products_screen.dart';
 
 class _Tokens extends TokenStore {
   _Tokens() : super(const FlutterSecureStorage());
@@ -46,6 +48,16 @@ class _InventoryApi extends ApiClient {
         'boxes': 2,
         'looseUnits': looseUnits,
       },
+      {
+        'id': 'other',
+        'name': 'Cremkakao',
+        'sku': 'OTHER',
+        'role': 'CHILD',
+        'unitsPerBox': 430,
+        'kioskStock': 2,
+        'boxes': 1,
+        'looseUnits': 3,
+      },
     ],
   });
 
@@ -65,7 +77,18 @@ class _InventoryApi extends ApiClient {
   }
 }
 
-Future<_InventoryApi> _openInventory(WidgetTester tester, bool enabled) async {
+class _CatalogQueue extends Fake implements OfflineSalesQueue {
+  @override
+  Future<List<Map<String, Object?>>> products(String ownerId) async => [
+    {'product_id': 'mini', 'name': 'Cocoa & Milk', 'available_quantity': 5},
+  ];
+}
+
+Future<_InventoryApi> _openInventory(
+  WidgetTester tester,
+  bool enabled, {
+  String? productId,
+}) async {
   final tokens = _Tokens();
   final api = _InventoryApi(tokens, canUpdate: enabled);
   final revision = ProductsRevisionCubit();
@@ -84,7 +107,7 @@ Future<_InventoryApi> _openInventory(WidgetTester tester, bool enabled) async {
           ),
         ),
       ],
-      child: const MaterialApp(home: InventoryScreen()),
+      child: MaterialApp(home: InventoryScreen(productId: productId)),
     ),
   );
   await tester.pumpAndSettle();
@@ -92,13 +115,91 @@ Future<_InventoryApi> _openInventory(WidgetTester tester, bool enabled) async {
 }
 
 void main() {
+  testWidgets(
+    'Products shows stock and refreshes it after editing the product',
+    (tester) async {
+      final tokens = _Tokens();
+      final api = _InventoryApi(tokens, canUpdate: true);
+      final revision = ProductsRevisionCubit();
+      final router = GoRouter(
+        initialLocation: '/products',
+        routes: [
+          GoRoute(
+            path: '/products',
+            builder: (_, _) => const ProductsScreen(),
+            routes: [
+              GoRoute(
+                path: 'inventory',
+                builder:
+                    (_, state) => InventoryScreen(
+                      productId: state.uri.queryParameters['product'],
+                    ),
+              ),
+            ],
+          ),
+        ],
+      );
+      addTearDown(revision.close);
+      addTearDown(router.dispose);
+      await tester.pumpWidget(
+        MultiRepositoryProvider(
+          providers: [
+            RepositoryProvider<TokenStore>.value(value: tokens),
+            RepositoryProvider<ApiClient>.value(value: api),
+            RepositoryProvider<ProductsRevisionCubit>.value(value: revision),
+            RepositoryProvider<SalesOrders>.value(
+              value: SalesOrders(
+                queue: Future.value(_CatalogQueue()),
+                api: api,
+                tokens: tokens,
+              ),
+            ),
+          ],
+          child: MaterialApp.router(routerConfig: router),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
+      expect(find.textContaining('20 loose minis'), findsOneWidget);
+      await tester.tap(find.text('Edit stock'));
+      await tester.pumpAndSettle();
+      expect(find.text('Cremkakao'), findsNothing);
+      expect(find.text('Kiosk minis: 8'), findsOneWidget);
+      await tester.tap(find.text('Edit loose units'));
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextField), '14');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save count'));
+      await tester.pumpAndSettle();
+      expect(api.saves, 1);
+      expect(find.text('Loose units: 14'), findsOneWidget);
+      await tester.tap(find.byTooltip('Back to products'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('14 loose minis'), findsOneWidget);
+    },
+  );
+
+  testWidgets('a product shortcut shows each editable stock balance together', (
+    tester,
+  ) async {
+    await _openInventory(tester, true, productId: 'mini');
+    expect(find.text('Cocoa & Milk'), findsOneWidget);
+    expect(find.text('Cremkakao'), findsNothing);
+    expect(find.text('Kiosk minis: 8'), findsOneWidget);
+    expect(find.text('Sealed boxes: 2'), findsOneWidget);
+    expect(find.text('Loose units: 20'), findsOneWidget);
+    expect(find.text('Edit kiosk minis'), findsOneWidget);
+    expect(find.text('Edit sealed boxes'), findsOneWidget);
+    expect(find.text('Edit loose units'), findsOneWidget);
+  });
+
   testWidgets('a loose count starts blank and saves independently of boxes', (
     tester,
   ) async {
     final api = await _openInventory(tester, true);
     await tester.tap(find.text('Back office'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Count loose units'));
+    await tester.tap(find.text('Edit loose units').first);
     await tester.pumpAndSettle();
     final field = find.byType(TextField);
     expect(field, findsOneWidget);
@@ -131,7 +232,7 @@ void main() {
       find.text('Promoter counts can be saved on Mondays (IST).'),
       findsOneWidget,
     );
-    final button = find.widgetWithText(TextButton, 'Count kiosk minis');
+    final button = find.widgetWithText(TextButton, 'Edit kiosk minis').first;
     expect(tester.widget<TextButton>(button).onPressed, isNull);
   });
 }

@@ -136,7 +136,10 @@ class _PromoterAppState extends State<PromoterApp> {
                   routes: [
                     GoRoute(
                       path: 'inventory',
-                      builder: (context, state) => const InventoryScreen(),
+                      builder:
+                          (context, state) => InventoryScreen(
+                            productId: state.uri.queryParameters['product'],
+                          ),
                     ),
                   ],
                 ),

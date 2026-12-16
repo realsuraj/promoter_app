@@ -27,7 +27,9 @@ String _message(Object error) {
 }
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key});
+  const InventoryScreen({super.key, this.productId});
+
+  final String? productId;
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -136,7 +138,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
     actions: [
       IconButton(
         tooltip: 'Back to products',
-        onPressed: () => context.go('/products'),
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/products');
+          }
+        },
         icon: const Icon(Icons.arrow_back),
       ),
       IconButton(
@@ -166,10 +174,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
           );
         }
         final inventory = snapshot.requireData;
-        final products =
-            _backOffice
-                ? inventory.products.where((item) => item.hasBackOfficeStock)
-                : inventory.products;
+        final productId = widget.productId;
+        final products = inventory.products.where(
+          (item) =>
+              productId == null
+                  ? !_backOffice || item.hasBackOfficeStock
+                  : item.id == productId,
+        );
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
@@ -186,18 +197,25 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   child: Text('Promoter counts can be saved on Mondays (IST).'),
                 ),
               const SizedBox(height: 12),
-              SegmentedButton<bool>(
-                segments: const [
-                  ButtonSegment(value: false, label: Text('Kiosk')),
-                  ButtonSegment(value: true, label: Text('Back office')),
-                ],
-                selected: {_backOffice},
-                onSelectionChanged:
-                    (values) => setState(() => _backOffice = values.single),
-              ),
+              if (productId == null)
+                SegmentedButton<bool>(
+                  segments: const [
+                    ButtonSegment(value: false, label: Text('Kiosk')),
+                    ButtonSegment(value: true, label: Text('Back office')),
+                  ],
+                  selected: {_backOffice},
+                  onSelectionChanged:
+                      (values) => setState(() => _backOffice = values.single),
+                ),
               const SizedBox(height: 12),
               if (products.isEmpty)
-                const LoackerCard(child: Text('No products available.')),
+                LoackerCard(
+                  child: Text(
+                    productId == null
+                        ? 'No products available.'
+                        : 'This product is no longer available at your kiosk.',
+                  ),
+                ),
               for (final product in products)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 10),
@@ -210,9 +228,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                           style: Theme.of(context).textTheme.titleMedium,
                         ),
                         if (product.sku.isNotEmpty) Text(product.sku),
-                        if (!_backOffice)
-                          _balance(inventory, product, InventoryBalance.kiosk)
-                        else ...[
+                        if (productId != null || !_backOffice)
+                          _balance(inventory, product, InventoryBalance.kiosk),
+                        if ((productId != null || _backOffice) &&
+                            product.hasBackOfficeStock) ...[
                           if (product.unitsPerBox case final int size) ...[
                             Text('$size ${product.unit} per sealed box'),
                             _balance(
@@ -252,7 +271,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
               inventory.canUpdate
                   ? () => _edit(inventory, product, balance)
                   : null,
-          child: Text('Count ${label.toLowerCase()}'),
+          child: Text('Edit ${label.toLowerCase()}'),
         ),
       ],
     );
