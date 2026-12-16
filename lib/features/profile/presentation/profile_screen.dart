@@ -19,7 +19,9 @@ import 'promoter_photo_gallery.dart';
 import 'promoter_photo_upload.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key});
+  const ProfileScreen({super.key, this.onCheckForUpdates});
+
+  final VoidCallback? onCheckForUpdates;
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
@@ -452,6 +454,12 @@ class _ProfileScreenState extends State<ProfileScreen>
           'Export all',
           () => _export(ExportDataType.all),
         ),
+        if (widget.onCheckForUpdates case final checkForUpdates?)
+          _settingTile(
+            Icons.system_update,
+            'Check for updates',
+            checkForUpdates,
+          ),
         const Divider(
           height: 1,
           indent: 16,

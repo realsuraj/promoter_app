@@ -1,5 +1,21 @@
 ﻿# Promoter Kiosk Flutter App
 
+## Install or update on Android
+
+Download [Promoter-Presence.apk](https://github.com/realsuraj/promoter_app/releases/latest/download/Promoter-Presence.apk) and open it on your Android device. If prompted, allow installation from the browser or file manager that opened the APK. Existing users can install the GitHub APK over the copy distributed from this workstation and keep their app data.
+
+The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. Tap **Update** when a newer build is available, or open **Profile → Settings → Check for updates**. Tap **Download and install** and confirm in Android's installer. On the first in-app update, Android may ask you to allow installation from Promoter UDI. Return to the app and tap **Download and install** again after granting it.
+
+### Publish an Android update
+
+Increase the build number and set the user-facing version in `pubspec.yaml`. Push the committed changes to `main`, then run the following command on the Windows signing workstation with Flutter, Android Build-Tools, and an authenticated GitHub CLI.
+
+```powershell
+.\scripts\publish-android-release.ps1 -Notes 'Describe the changes in this release.'
+```
+
+The script uses the existing workstation Gradle signing key, verifies the APK certificate and version, and publishes `Promoter-Presence.apk` to the latest GitHub Release under a tag such as `v0.1.1+2`. Keep the signing key private and backed up. Future APKs must use the same signing identity for existing installations to accept the update.
+
 ## Connect to the Java backend
 
 Online sign-in is the default. IDE launches and the workspace's `Promoter-Presence.apk` use `https://backend.resolvepro.in/api/v1` when `API_BASE_URL` is omitted.

@@ -11,6 +11,8 @@ import 'package:receive_sharing_intent/receive_sharing_intent.dart';
 
 import '../core/network/api_client.dart';
 import '../core/security/token_store.dart';
+import '../core/updates/app_update_dialog.dart';
+import '../core/updates/github_app_updates.dart';
 import '../features/attendance/data/attendance_tracking_service.dart';
 import '../features/authentication/data/offline_access_service.dart';
 import '../features/authentication/data/repositories/auth_repository_impl.dart';
@@ -43,10 +45,18 @@ class _PromoterAppState extends State<PromoterApp> {
   StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
   SharedMediaFile? _pendingSharedFile;
   bool _handlingSharedFile = false;
+  late final GitHubAppUpdates? _updates;
+  final _messenger = GlobalKey<ScaffoldMessengerState>();
+  AppLifecycleListener? _updateLifecycle;
+  DateTime? _lastUpdateCheck;
+  int? _announcedBuild;
+  bool _checkingForUpdate = false;
+  bool _updateDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
+    _updates = Platform.isAndroid ? GitHubAppUpdates() : null;
     _authCubit = AuthCubit(
       AuthRepositoryImpl(
         api: context.read<ApiClient>(),
@@ -124,7 +134,13 @@ class _PromoterAppState extends State<PromoterApp> {
               routes: [
                 GoRoute(
                   path: '/profile',
-                  builder: (context, state) => const ProfileScreen(),
+                  builder:
+                      (context, state) => ProfileScreen(
+                        onCheckForUpdates:
+                            _updates == null
+                                ? null
+                                : () => _checkForUpdates(manual: true),
+                      ),
                 ),
               ],
             ),
@@ -145,15 +161,89 @@ class _PromoterAppState extends State<PromoterApp> {
           .then(_handleSharedFiles)
           .catchError((Object _) {}),
     );
+    if (_updates != null) {
+      _updateLifecycle = AppLifecycleListener(onResume: _checkForUpdates);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _checkForUpdates());
+    }
   }
 
   @override
   void dispose() {
+    _updateLifecycle?.dispose();
+    _updates?.close();
     _authSubscription.cancel();
     _shareSubscription?.cancel();
     _authCubit.close();
     _router.dispose();
     super.dispose();
+  }
+
+  Future<void> _checkForUpdates({bool manual = false}) async {
+    final updates = _updates;
+    if (!mounted ||
+        updates == null ||
+        _checkingForUpdate ||
+        _updateDialogOpen) {
+      return;
+    }
+    final now = DateTime.now();
+    final lastCheck = _lastUpdateCheck;
+    if (!manual &&
+        lastCheck != null &&
+        now.difference(lastCheck) < const Duration(minutes: 30)) {
+      return;
+    }
+    _lastUpdateCheck = now;
+    _checkingForUpdate = true;
+    try {
+      final release = await updates.check();
+      if (!mounted) return;
+      if (manual && release != null) {
+        await _showUpdate(release);
+      } else if (manual) {
+        _messenger.currentState?.showSnackBar(
+          const SnackBar(content: Text('You are up to date.')),
+        );
+      } else if (release != null && _announcedBuild != release.build) {
+        _announcedBuild = release.build;
+        _messenger.currentState?.showSnackBar(
+          SnackBar(
+            content: Text('Version ${release.version} is available.'),
+            duration: const Duration(seconds: 15),
+            action: SnackBarAction(
+              label: 'Update',
+              onPressed: () => _showUpdate(release),
+            ),
+          ),
+        );
+      }
+    } catch (_) {
+      if (mounted && manual) {
+        _messenger.currentState?.showSnackBar(
+          const SnackBar(
+            content: Text('Could not check for updates. Try again.'),
+          ),
+        );
+      }
+    } finally {
+      _checkingForUpdate = false;
+    }
+  }
+
+  Future<void> _showUpdate(AndroidAppRelease release) async {
+    final updates = _updates;
+    final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
+    if (_updateDialogOpen || updates == null || dialogContext == null) return;
+    _updateDialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: dialogContext,
+        barrierDismissible: false,
+        builder: (_) => AppUpdateDialog(updates: updates, release: release),
+      );
+    } finally {
+      _updateDialogOpen = false;
+    }
   }
 
   void _handleSharedFiles(List<SharedMediaFile> files) {
@@ -238,6 +328,7 @@ class _PromoterAppState extends State<PromoterApp> {
     value: _authCubit,
     child: MaterialApp.router(
       title: 'UDI Adv',
+      scaffoldMessengerKey: _messenger,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         useMaterial3: true,
