@@ -1,7 +1,9 @@
 package com.example.promoter_kiosk
 
 import android.app.Activity
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
@@ -23,7 +25,9 @@ internal class AppUpdateInstaller(private val activity: Activity) {
             try {
                 when (call.method) {
                     "installedBuild" -> result.success(installedBuild())
+                    "takeInstalledUpdate" -> result.success(takeInstalledUpdate())
                     "prepareInstall" -> result.success(prepareInstall())
+                    "canInstall" -> result.success(canInstall())
                     "install" -> {
                         install((call.arguments as Number).toLong())
                         result.success(null)
@@ -37,8 +41,21 @@ internal class AppUpdateInstaller(private val activity: Activity) {
     }
 
     @Suppress("DEPRECATION")
-    private fun installedBuild(): Long =
-        PackageInfoCompat.getLongVersionCode(packages.getPackageInfo(packageName, 0))
+    private fun installedPackage(): PackageInfo = packages.getPackageInfo(packageName, 0)
+
+    private fun installedBuild(): Long = PackageInfoCompat.getLongVersionCode(installedPackage())
+
+    private fun takeInstalledUpdate(): String? {
+        val installed = installedPackage()
+        val build = PackageInfoCompat.getLongVersionCode(installed)
+        val preferences = activity.getSharedPreferences("app_updates", Context.MODE_PRIVATE)
+        val previous = preferences.getLong("lastLaunchBuild", 0)
+        if (previous == build) return null
+        preferences.edit().putLong("lastLaunchBuild", build).apply()
+        return installed.versionName?.takeIf {
+            if (previous == 0L) installed.lastUpdateTime > installed.firstInstallTime else build > previous
+        }
+    }
 
     private fun canInstall(): Boolean =
         Build.VERSION.SDK_INT < Build.VERSION_CODES.O || packages.canRequestPackageInstalls()

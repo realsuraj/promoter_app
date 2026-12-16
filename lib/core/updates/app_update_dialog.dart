@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import 'github_app_updates.dart';
@@ -18,31 +20,58 @@ class AppUpdateDialog extends StatefulWidget {
 
 class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _working = false;
+  bool _waitingForPermission = false;
+  late final AppLifecycleListener _lifecycle;
   double? _progress;
   String? _status;
 
-  Future<void> _install() async {
+  @override
+  void initState() {
+    super.initState();
+    _lifecycle = AppLifecycleListener(onResume: _continueAfterPermission);
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    super.dispose();
+  }
+
+  Future<void> _continueAfterPermission() async {
+    if (!_waitingForPermission || _working) return;
+    _waitingForPermission = false;
+    await _install(openSettings: false);
+  }
+
+  Future<void> _install({bool openSettings = true}) async {
     setState(() {
       _working = true;
       _progress = null;
       _status = null;
     });
     try {
-      if (!await widget.updates.prepareInstall()) {
+      _waitingForPermission = openSettings;
+      final allowed =
+          await (openSettings
+              ? widget.updates.prepareInstall()
+              : widget.updates.canInstall());
+      if (!allowed) {
         if (mounted) {
           setState(() {
             _status =
                 'Allow installs from Promoter UDI in Android settings. '
-                'Then return and tap Download and install.';
+                'Return here to continue.';
           });
         }
         return;
       }
+      _waitingForPermission = false;
       await widget.updates.install(widget.release, (progress) {
         if (mounted) setState(() => _progress = progress);
       });
       if (mounted) Navigator.of(context).pop();
     } catch (_) {
+      _waitingForPermission = false;
       if (mounted) {
         setState(() => _status = 'Could not prepare the update. Try again.');
       }
@@ -79,7 +108,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
           child: const Text('Later'),
         ),
         FilledButton(
-          onPressed: _working ? null : _install,
+          onPressed: _working ? null : () => unawaited(_install()),
           child: const Text('Download and install'),
         ),
       ],

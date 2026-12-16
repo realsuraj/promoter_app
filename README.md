@@ -4,7 +4,7 @@
 
 Download [Promoter-Presence.apk](https://github.com/realsuraj/promoter_app/releases/latest/download/Promoter-Presence.apk) and open it on your Android device. If prompted, allow installation from the browser or file manager that opened the APK. Existing users can install the GitHub APK over the copy distributed from this workstation and keep their app data.
 
-The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. Tap **Update** when a newer build is available, or open **Profile → Settings → Check for updates**. Tap **Download and install** and confirm in Android's installer. On the first in-app update, Android may ask you to allow installation from Promoter UDI. Return to the app and tap **Download and install** again after granting it.
+The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. A newer build opens an **App update available** dialog. You can also open **Profile → Settings → Check for updates**. Tap **Download and install** to download inside the app. If Android asks you to allow installation from Promoter UDI, grant it and return to the app to continue. Confirm in Android's installer, then tap **Open**. The app starts on the installed version, shows an update confirmation, and checks GitHub again.
 
 ### Publish an Android update
 

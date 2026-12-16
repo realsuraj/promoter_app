@@ -83,6 +83,12 @@ class GitHubAppUpdates {
   Future<bool> prepareInstall() async =>
       await _android.invokeMethod<bool>('prepareInstall') ?? false;
 
+  Future<bool> canInstall() async =>
+      await _android.invokeMethod<bool>('canInstall') ?? false;
+
+  Future<String?> takeInstalledUpdate() =>
+      _android.invokeMethod<String>('takeInstalledUpdate');
+
   Future<void> install(
     AndroidAppRelease release,
     void Function(double?) onProgress,

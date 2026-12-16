@@ -50,6 +50,8 @@ class _PromoterAppState extends State<PromoterApp> {
   AppLifecycleListener? _updateLifecycle;
   DateTime? _lastUpdateCheck;
   int? _announcedBuild;
+  AndroidAppRelease? _pendingUpdate;
+  bool _reportedInstalledUpdate = false;
   bool _checkingForUpdate = false;
   bool _updateDialogOpen = false;
 
@@ -186,6 +188,11 @@ class _PromoterAppState extends State<PromoterApp> {
         _updateDialogOpen) {
       return;
     }
+    final pending = _pendingUpdate;
+    if (!manual && pending != null) {
+      await _showUpdate(pending);
+      return;
+    }
     final now = DateTime.now();
     final lastCheck = _lastUpdateCheck;
     if (!manual &&
@@ -196,25 +203,20 @@ class _PromoterAppState extends State<PromoterApp> {
     _lastUpdateCheck = now;
     _checkingForUpdate = true;
     try {
+      if (!_reportedInstalledUpdate) {
+        _reportedInstalledUpdate = true;
+        await _reportInstalledUpdate(updates);
+      }
       final release = await updates.check();
       if (!mounted) return;
-      if (manual && release != null) {
-        await _showUpdate(release);
+      if (release != null) {
+        if (manual || _announcedBuild != release.build) {
+          _pendingUpdate = release;
+          await _showUpdate(release);
+        }
       } else if (manual) {
         _messenger.currentState?.showSnackBar(
           const SnackBar(content: Text('You are up to date.')),
-        );
-      } else if (release != null && _announcedBuild != release.build) {
-        _announcedBuild = release.build;
-        _messenger.currentState?.showSnackBar(
-          SnackBar(
-            content: Text('Version ${release.version} is available.'),
-            duration: const Duration(seconds: 15),
-            action: SnackBarAction(
-              label: 'Update',
-              onPressed: () => _showUpdate(release),
-            ),
-          ),
         );
       }
     } catch (_) {
@@ -230,10 +232,26 @@ class _PromoterAppState extends State<PromoterApp> {
     }
   }
 
+  Future<void> _reportInstalledUpdate(GitHubAppUpdates updates) async {
+    final version = await updates.takeInstalledUpdate();
+    if (mounted && version != null) {
+      _messenger.currentState?.showSnackBar(
+        SnackBar(content: Text('Updated to version $version.')),
+      );
+    }
+  }
+
   Future<void> _showUpdate(AndroidAppRelease release) async {
     final updates = _updates;
     final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
-    if (_updateDialogOpen || updates == null || dialogContext == null) return;
+    if (_updateDialogOpen ||
+        updates == null ||
+        dialogContext == null ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _pendingUpdate = null;
+    _announcedBuild = release.build;
     _updateDialogOpen = true;
     try {
       await showDialog<void>(
