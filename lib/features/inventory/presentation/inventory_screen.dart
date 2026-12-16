@@ -1,30 +1,15 @@
-import 'package:dio/dio.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
 import 'package:uuid/uuid.dart';
 
-import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
-import '../../sales/data/sales_orders.dart';
-import '../../sales/presentation/products_revision.dart';
+import '../data/inventory_counts.dart';
+import '../data/inventory_sync.dart';
 import '../domain/inventory.dart';
-
-String _message(Object error) {
-  if (error is DioException) {
-    final response = error.response?.data;
-    if (response is Map && response['message'] is String) {
-      return response['message'] as String;
-    }
-    if (error.response?.statusCode == 404) {
-      return 'Inventory is unavailable. Check with your administrator.';
-    }
-    return 'Could not reach inventory. Check your connection and retry.';
-  }
-  if (error is StateError) return error.message;
-  return 'Could not open inventory. Try again.';
-}
 
 class InventoryScreen extends StatefulWidget {
   const InventoryScreen({super.key, this.productId});
@@ -36,32 +21,41 @@ class InventoryScreen extends StatefulWidget {
 }
 
 class _InventoryScreenState extends State<InventoryScreen> {
-  late Future<InventorySnapshot> _inventory;
+  late final InventorySync _sync;
+  late final StreamSubscription<void> _changes;
+  late Future<InventoryState> _inventory;
   bool _backOffice = false;
 
   @override
   void initState() {
     super.initState();
-    _inventory = _load();
+    _sync = context.read<InventorySync>();
+    _inventory = _sync.read();
+    _changes = _sync.changes.listen((_) {
+      if (mounted)
+        setState(() {
+          _inventory = _sync.read();
+        });
+    });
+    unawaited(_refresh());
   }
 
-  Future<InventorySnapshot> _load() async {
-    final api = context.read<ApiClient>();
-    if (await context.read<TokenStore>().isOfflineSession()) {
-      throw StateError('Sign in online to view and submit inventory counts.');
-    }
-    return api.getInventory();
+  @override
+  void dispose() {
+    unawaited(_changes.cancel());
+    super.dispose();
   }
 
   Future<void> _refresh() async {
-    final next = _load();
-    setState(() {
-      _inventory = next;
-    });
     try {
-      await next;
+      await _sync.synchronize();
     } catch (_) {
-      // The FutureBuilder presents the same error and a retry action.
+      // Read the existing SQLite state even if the sync could not start.
+    } finally {
+      if (mounted)
+        setState(() {
+          _inventory = _sync.read();
+        });
     }
   }
 
@@ -70,10 +64,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     InventoryProduct product,
     InventoryBalance balance,
   ) async {
-    final api = context.read<ApiClient>();
     final tokens = context.read<TokenStore>();
-    final queue = context.read<SalesOrders>().queue;
-    final revision = context.read<ProductsRevisionCubit>();
     final owner = await tokens.userId();
     if (!mounted || owner == null) return;
 
@@ -86,49 +77,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
             location: inventory.locationName,
             balance: balance,
             current: product.count(balance),
-            onSave: (submissionId, count) async {
-              if (await tokens.userId() != owner) {
-                throw StateError('Your session changed. Reopen inventory.');
-              }
-              if (balance == InventoryBalance.kiosk &&
-                  (await (await queue).pending(owner)).isNotEmpty) {
-                throw StateError(
-                  'Sync pending sales before counting kiosk stock.',
-                );
-              }
-              await api.saveInventoryCount(
-                submissionId: submissionId,
-                locationId: inventory.locationId,
-                product: product,
-                balance: balance,
-                count: count,
-              );
-            },
+            onSave:
+                (submissionId, count) => _sync.stage(
+                  owner,
+                  inventory,
+                  InventoryCount(
+                    id: submissionId,
+                    locationId: inventory.locationId,
+                    product: product,
+                    balance: balance,
+                    quantity: count,
+                  ),
+                ),
           ),
     );
     if (!mounted) return;
     if (saved == true) {
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Inventory count saved.')));
-    }
-    await _refresh();
-    if (saved != true || balance != InventoryBalance.kiosk) return;
-
-    try {
-      final catalog = await api.getProducts();
-      if (await tokens.userId() != owner) return;
-      await (await queue).saveProducts(
-        owner,
-        catalog.map((product) => product.toCatalogJson()).toList(),
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Count saved on this phone.')),
       );
-      if (mounted) revision.increment();
-    } catch (_) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Refresh Sales to load the new stock.')),
-        );
-      }
+      await _refresh();
     }
   }
 
@@ -136,44 +104,63 @@ class _InventoryScreenState extends State<InventoryScreen> {
   Widget build(BuildContext context) => LoackerPage(
     title: 'Inventory',
     actions: [
+      if (widget.productId == null)
+        TextButton.icon(
+          onPressed: () => context.push('/inventory/products'),
+          icon: const Icon(Icons.category_outlined),
+          label: const Text('Products'),
+          style: TextButton.styleFrom(foregroundColor: Colors.white),
+        )
+      else
+        IconButton(
+          tooltip: 'Back to products',
+          onPressed: () {
+            if (context.canPop()) {
+              context.pop();
+            } else {
+              context.go('/inventory/products');
+            }
+          },
+          icon: const Icon(Icons.arrow_back),
+        ),
       IconButton(
-        tooltip: 'Back to products',
-        onPressed: () {
-          if (context.canPop()) {
-            context.pop();
-          } else {
-            context.go('/products');
-          }
-        },
-        icon: const Icon(Icons.arrow_back),
-      ),
-      IconButton(
-        tooltip: 'Refresh inventory',
+        tooltip: 'Sync inventory',
         onPressed: _refresh,
         icon: const Icon(Icons.refresh),
       ),
     ],
-    child: FutureBuilder<InventorySnapshot>(
+    child: FutureBuilder<InventoryState>(
       future: _inventory,
       builder: (context, snapshot) {
-        if (snapshot.connectionState != ConnectionState.done) {
+        if (!snapshot.hasData && !snapshot.hasError) {
           return const Center(child: CircularProgressIndicator());
         }
-        if (snapshot.hasError) {
+        final state = snapshot.data;
+        final inventory = state?.snapshot;
+        if (inventory == null) {
           return Center(
             child: Padding(
               padding: loackerPagePadding,
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  Text(_message(snapshot.error!), textAlign: TextAlign.center),
+                  Text(
+                    snapshot.hasError
+                        ? inventoryError(snapshot.error!)
+                        : state?.error ??
+                            'Connect to load your assigned inventory.',
+                    textAlign: TextAlign.center,
+                  ),
                   TextButton(onPressed: _refresh, child: const Text('Retry')),
                 ],
               ),
             ),
           );
         }
-        final inventory = snapshot.requireData;
+        final entries = state!.entries;
+        final canEdit =
+            inventory.canCountAt(DateTime.now()) &&
+            (!state.online || inventory.canUpdate);
         final productId = widget.productId;
         final products = inventory.products.where(
           (item) =>
@@ -191,12 +178,40 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 inventory.locationName,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
+              if (!state.online)
+                const Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: Text(
+                    'Showing saved stock. New counts sync when the connection returns.',
+                  ),
+                ),
               if (inventory.mondayOnly)
                 const Padding(
                   padding: EdgeInsets.only(top: 6),
                   child: Text('Promoter counts can be saved on Mondays (IST).'),
                 ),
               const SizedBox(height: 12),
+              for (final entry in entries.where(
+                (entry) => productId == null || entry.product.id == productId,
+              ))
+                LoackerCard(
+                  child: ListTile(
+                    title: Text(
+                      '${entry.product.name} · ${entry.balance.label}: ${entry.quantity}',
+                    ),
+                    subtitle: Text(entry.review ?? 'Pending sync'),
+                    trailing:
+                        entry.review == null
+                            ? null
+                            : TextButton(
+                              onPressed: () async {
+                                await _sync.discardReview(entry.id);
+                                if (mounted) await _refresh();
+                              },
+                              child: const Text('Discard'),
+                            ),
+                  ),
+                ),
               if (productId == null)
                 SegmentedButton<bool>(
                   segments: const [
@@ -229,7 +244,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         ),
                         if (product.sku.isNotEmpty) Text(product.sku),
                         if (productId != null || !_backOffice)
-                          _balance(inventory, product, InventoryBalance.kiosk),
+                          _balance(
+                            inventory,
+                            product,
+                            InventoryBalance.kiosk,
+                            entries,
+                            canEdit,
+                          ),
                         if ((productId != null || _backOffice) &&
                             product.hasBackOfficeStock) ...[
                           if (product.unitsPerBox case final int size) ...[
@@ -238,9 +259,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
                               inventory,
                               product,
                               InventoryBalance.boxes,
+                              entries,
+                              canEdit,
                             ),
                           ],
-                          _balance(inventory, product, InventoryBalance.loose),
+                          _balance(
+                            inventory,
+                            product,
+                            InventoryBalance.loose,
+                            entries,
+                            canEdit,
+                          ),
                         ],
                       ],
                     ),
@@ -257,6 +286,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
     InventorySnapshot inventory,
     InventoryProduct product,
     InventoryBalance balance,
+    List<InventoryCount> entries,
+    bool canEdit,
   ) {
     final count = product.count(balance);
     final label =
@@ -268,7 +299,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
         Expanded(child: Text('$label: $count')),
         TextButton(
           onPressed:
-              inventory.canUpdate
+              canEdit &&
+                      !entries.any(
+                        (entry) =>
+                            entry.locationId == inventory.locationId &&
+                            entry.product.id == product.id &&
+                            entry.balance == balance,
+                      )
                   ? () => _edit(inventory, product, balance)
                   : null,
           child: Text('Edit ${label.toLowerCase()}'),
@@ -329,7 +366,7 @@ class _CountDialogState extends State<_CountDialog> {
     } catch (error) {
       if (mounted) {
         setState(() {
-          _error = _message(error);
+          _error = inventoryError(error);
           _saving = false;
         });
       }

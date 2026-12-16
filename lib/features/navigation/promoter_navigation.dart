@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -8,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../attendance/data/attendance_tracking_service.dart';
 import '../attendance/presentation/location_setup_screen.dart';
 import '../../core/security/token_store.dart';
+import '../inventory/data/inventory_sync.dart';
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
 /// navigator and screen state while the user switches between sections.
@@ -22,11 +24,32 @@ class PromoterNavigation extends StatefulWidget {
 
 class _PromoterNavigationState extends State<PromoterNavigation>
     with WidgetsBindingObserver {
+  InventorySync? _inventory;
+  StreamSubscription<List<ConnectivityResult>>? _network;
+  Timer? _retryInventory;
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     unawaited(_resumeTracking());
+    _inventory = context.read<InventorySync?>();
+    if (_inventory != null) {
+      _network = Connectivity().onConnectivityChanged.listen((levels) {
+        if (levels.any((level) => level != ConnectivityResult.none)) {
+          _syncInventory(pendingOnly: false);
+        } else {
+          _inventory?.markOffline();
+        }
+      }, onError: (Object _) {});
+      _retryInventory = Timer.periodic(const Duration(seconds: 45), (_) {
+        if (WidgetsBinding.instance.lifecycleState ==
+            AppLifecycleState.resumed) {
+          _syncInventory();
+        }
+      });
+      _syncInventory();
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       unawaited(_showLocationConsentIfNeeded());
     });
@@ -36,7 +59,13 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       unawaited(_resumeTracking());
+      _syncInventory();
     }
+  }
+
+  void _syncInventory({bool pendingOnly = true}) {
+    final work = _inventory?.synchronize(pendingOnly: pendingOnly);
+    if (work != null) unawaited(work.catchError((Object _) {}));
   }
 
   Future<void> _resumeTracking() async {
@@ -57,6 +86,8 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    unawaited(_network?.cancel());
+    _retryInventory?.cancel();
     super.dispose();
   }
 
@@ -134,7 +165,7 @@ class PromoterBottomBar extends StatelessWidget {
                     selectedIcon: Icons.receipt_long_rounded,
                   ),
                   (
-                    label: 'Products',
+                    label: 'Inventory',
                     icon: Icons.inventory_2_outlined,
                     selectedIcon: Icons.inventory_2_rounded,
                   ),

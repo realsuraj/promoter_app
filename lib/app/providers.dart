@@ -5,6 +5,7 @@ import '../core/network/api_client.dart';
 import '../core/security/token_store.dart';
 import '../features/attendance/data/attendance_tracking_service.dart';
 import '../features/authentication/data/offline_access_service.dart';
+import '../features/inventory/data/inventory_sync.dart';
 import '../features/sales/data/offline_sales_queue.dart';
 import '../features/sales/data/sales_orders.dart';
 import '../features/sales/presentation/products_revision.dart';
@@ -15,6 +16,12 @@ class AppDependencies {
       productsRevision = ProductsRevisionCubit() {
     apiClient = ApiClient(tokenStore);
     offlineQueue = OfflineSalesQueue.open();
+    inventorySync = InventorySync(
+      queue: offlineQueue,
+      api: apiClient,
+      tokens: tokenStore,
+      onKioskStockChanged: productsRevision.increment,
+    );
     salesOrders = SalesOrders(
       queue: offlineQueue,
       api: apiClient,
@@ -31,6 +38,7 @@ class AppDependencies {
   final TokenStore tokenStore;
   late final ApiClient apiClient;
   late final Future<OfflineSalesQueue> offlineQueue;
+  late final InventorySync inventorySync;
   late final SalesOrders salesOrders;
   late final OfflineAccessService offlineAccessService;
   late final AttendanceTrackingService attendanceTrackingService;
@@ -38,6 +46,7 @@ class AppDependencies {
 
   void dispose() {
     unawaited(attendanceTrackingService.stop(stopNative: false));
+    unawaited(inventorySync.close());
     unawaited(productsRevision.close());
     unawaited(
       offlineQueue.then((queue) => queue.close()).catchError((Object _) {}),

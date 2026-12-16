@@ -131,11 +131,15 @@ class _PromoterAppState extends State<PromoterApp> {
             StatefulShellBranch(
               routes: [
                 GoRoute(
-                  path: '/products',
-                  builder: (context, state) => const ProductsScreen(),
+                  path: '/inventory',
+                  builder: (context, state) => const InventoryScreen(),
                   routes: [
                     GoRoute(
-                      path: 'inventory',
+                      path: 'products',
+                      builder: (context, state) => const ProductsScreen(),
+                    ),
+                    GoRoute(
+                      path: 'edit',
                       builder:
                           (context, state) => InventoryScreen(
                             productId: state.uri.queryParameters['product'],

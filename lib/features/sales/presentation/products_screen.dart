@@ -3,11 +3,11 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
-import '../../../core/network/api_client.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
 import '../../inventory/domain/inventory.dart';
+import '../../inventory/data/inventory_sync.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/sales_orders.dart';
 import 'products_revision.dart';
@@ -20,13 +20,22 @@ class ProductsScreen extends StatefulWidget {
 
 class _ProductsScreenState extends State<ProductsScreen> {
   late Future<List<Map<String, Object?>>> _products;
-  late Future<InventorySnapshot?> _inventory;
+  late Future<InventoryState?> _inventory;
+  InventorySync? _inventorySync;
+  StreamSubscription<void>? _inventoryChanges;
   late final StreamSubscription<int> _productsRevisionSubscription;
   @override
   void initState() {
     super.initState();
     _products = _load();
+    _inventorySync = context.read<InventorySync?>();
     _inventory = _loadInventory();
+    _inventoryChanges = _inventorySync?.changes.listen((_) {
+      if (mounted)
+        setState(() {
+          _inventory = _loadInventory();
+        });
+    });
     _productsRevisionSubscription = context
         .read<ProductsRevisionCubit>()
         .stream
@@ -42,6 +51,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
   @override
   void dispose() {
     unawaited(_productsRevisionSubscription.cancel());
+    unawaited(_inventoryChanges?.cancel());
     super.dispose();
   }
 
@@ -53,13 +63,9 @@ class _ProductsScreenState extends State<ProductsScreen> {
     return queue.products(ownerId);
   }
 
-  Future<InventorySnapshot?> _loadInventory() async {
-    final api = context.read<ApiClient?>();
-    if (api == null || await context.read<TokenStore>().isOfflineSession()) {
-      return null;
-    }
+  Future<InventoryState?> _loadInventory() async {
     try {
-      return await api.getInventory();
+      return await _inventorySync?.read();
     } catch (_) {
       // The catalog can still show the last locally saved kiosk quantity.
       return null;
@@ -72,17 +78,21 @@ class _ProductsScreenState extends State<ProductsScreen> {
       _inventory = _loadInventory();
     });
     try {
-      await Future.wait([_products, _inventory]);
+      await Future.wait([
+        _products,
+        _inventory,
+        if (_inventorySync case final sync?) sync.synchronize(),
+      ]);
     } catch (_) {
       // The product list reports load failures in its FutureBuilder.
     }
   }
 
-  Future<void> _openInventory([String? productId]) async {
+  Future<void> _openInventory(String productId) async {
     await context.push(
       Uri(
-        path: '/products/inventory',
-        queryParameters: productId == null ? null : {'product': productId},
+        path: '/inventory/edit',
+        queryParameters: {'product': productId},
       ).toString(),
     );
     if (mounted) await _refresh();
@@ -93,7 +103,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
     title: 'Products',
     actions: [
       TextButton.icon(
-        onPressed: _openInventory,
+        onPressed: () {
+          if (context.canPop()) {
+            context.pop();
+          } else {
+            context.go('/inventory');
+          }
+        },
         icon: const Icon(Icons.inventory_2_outlined),
         label: const Text('Inventory'),
         style: TextButton.styleFrom(foregroundColor: Colors.white),
@@ -114,15 +130,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
             ],
           );
         }
-        return FutureBuilder<InventorySnapshot?>(
+        return FutureBuilder<InventoryState?>(
           future: _inventory,
           builder: (context, inventorySnapshot) {
-            final inventory =
-                inventorySnapshot.connectionState == ConnectionState.done
-                    ? inventorySnapshot.data
-                    : null;
+            final inventory = inventorySnapshot.data;
             final stock = {
-              for (final product in inventory?.products ?? <InventoryProduct>[])
+              for (final product
+                  in inventory?.snapshot?.products ?? <InventoryProduct>[])
                 product.id: product,
             };
             return RefreshIndicator(
@@ -144,6 +158,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
                       child: _ProductCard(
                         product: product,
                         stock: stock[id],
+                        online: inventory?.online ?? false,
                         onEdit: id == null ? null : () => _openInventory(id),
                       ),
                     );
@@ -159,17 +174,24 @@ class _ProductsScreenState extends State<ProductsScreen> {
 }
 
 class _ProductCard extends StatelessWidget {
-  const _ProductCard({required this.product, this.stock, this.onEdit});
+  const _ProductCard({
+    required this.product,
+    this.stock,
+    this.onEdit,
+    required this.online,
+  });
   final Map<String, Object?> product;
   final InventoryProduct? stock;
   final VoidCallback? onEdit;
+  final bool online;
 
   @override
   Widget build(BuildContext context) {
     final storedCount = (product['available_quantity'] as num?)?.toInt();
     final current = stock;
     final kioskCount = current?.kioskStock ?? storedCount;
-    final label = current == null ? 'Saved kiosk stock' : 'Kiosk stock';
+    final label =
+        current == null || !online ? 'Saved kiosk stock' : 'Kiosk stock';
     return LoackerCard(
       padding: const EdgeInsets.all(12),
       child: Row(
@@ -212,7 +234,7 @@ class _ProductCard extends StatelessWidget {
                 ),
                 if (current != null && current.hasBackOfficeStock)
                   Text(
-                    'Back office: '
+                    '${online ? 'Back office' : 'Saved back office'}: '
                     '${current.unitsPerBox == null ? '' : '${current.boxes} sealed boxes · '}'
                     '${current.looseUnits} loose ${current.unit}',
                     style: const TextStyle(fontSize: 12),

@@ -101,8 +101,10 @@ class TokenStore {
     return authenticatedUserId();
   }
 
-  Future<String?> authenticatedUserId() async {
-    final token = await accessToken();
+  Future<String?> authenticatedUserId() async =>
+      userIdFromAccessToken(await accessToken());
+
+  static String? userIdFromAccessToken(String? token) {
     if (token == null) return null;
     final parts = token.split('.');
     if (parts.length != 3) return null;

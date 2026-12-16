@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../inventory/data/inventory_counts.dart';
 import 'dart:convert';
 
 import 'package:path/path.dart' as path;
@@ -144,12 +145,13 @@ class OfflineSalesQueue {
   final _ordersChanged = StreamController<void>.broadcast();
   Stream<void> get ordersChanged => _ordersChanged.stream;
   String get databasePath => _database.path;
+  InventoryCounts get inventoryCounts => InventoryCounts(_database);
 
   static Future<OfflineSalesQueue> open({String? databaseFile}) async {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 17,
+      version: 18,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onCreate: (db, version) async {
         await db.execute('''
@@ -192,8 +194,12 @@ class OfflineSalesQueue {
         await _createLocalProductsTable(db);
         await _createSnapshotsTable(db);
         await _createPresenceTable(db);
+        await InventoryCounts.create(db);
       },
-      onUpgrade: (db, oldVersion, newVersion) => _upgradeSchema(db),
+      onUpgrade: (db, oldVersion, newVersion) async {
+        if (oldVersion < 17) await _upgradeSchema(db);
+        await InventoryCounts.create(db);
+      },
     );
     return OfflineSalesQueue._(database);
   }

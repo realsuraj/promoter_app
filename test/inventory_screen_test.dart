@@ -1,5 +1,3 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -7,6 +5,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:go_router/go_router.dart';
 import 'package:promoter_kiosk/core/network/api_client.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
+import 'package:promoter_kiosk/features/inventory/data/inventory_counts.dart';
+import 'package:promoter_kiosk/features/inventory/data/inventory_sync.dart';
 import 'package:promoter_kiosk/features/inventory/domain/inventory.dart';
 import 'package:promoter_kiosk/features/inventory/presentation/inventory_screen.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
@@ -32,37 +32,39 @@ class _InventoryApi extends ApiClient {
   int saves = 0;
 
   @override
-  Future<InventorySnapshot> getInventory() async => InventorySnapshot.fromJson({
-    'locationId': 'powai',
-    'locationName': 'Powai Freshpik Mumbai',
-    'mondayOnly': true,
-    'canUpdate': canUpdate,
-    'products': [
-      {
-        'id': 'mini',
-        'name': 'Cocoa & Milk',
-        'sku': 'MINI',
-        'role': 'CHILD',
-        'unitsPerBox': 430,
-        'kioskStock': 8,
-        'boxes': 2,
-        'looseUnits': looseUnits,
-      },
-      {
-        'id': 'other',
-        'name': 'Cremkakao',
-        'sku': 'OTHER',
-        'role': 'CHILD',
-        'unitsPerBox': 430,
-        'kioskStock': 2,
-        'boxes': 1,
-        'looseUnits': 3,
-      },
-    ],
-  });
+  Future<InventorySnapshot> getInventory({String? ownerId}) async =>
+      InventorySnapshot.fromJson({
+        'locationId': 'powai',
+        'locationName': 'Powai Freshpik Mumbai',
+        'mondayOnly': !canUpdate,
+        'canUpdate': canUpdate,
+        'products': [
+          {
+            'id': 'mini',
+            'name': 'Cocoa & Milk',
+            'sku': 'MINI',
+            'role': 'CHILD',
+            'unitsPerBox': 430,
+            'kioskStock': 8,
+            'boxes': 2,
+            'looseUnits': looseUnits,
+          },
+          {
+            'id': 'other',
+            'name': 'Cremkakao',
+            'sku': 'OTHER',
+            'role': 'CHILD',
+            'unitsPerBox': 430,
+            'kioskStock': 2,
+            'boxes': 1,
+            'looseUnits': 3,
+          },
+        ],
+      });
 
   @override
   Future<void> saveInventoryCount({
+    String? ownerId,
     required String submissionId,
     required String locationId,
     required InventoryProduct product,
@@ -78,10 +80,48 @@ class _InventoryApi extends ApiClient {
 }
 
 class _CatalogQueue extends Fake implements OfflineSalesQueue {
+  Object? snapshot;
+
+  @override
+  final inventoryCounts = _Counts();
+
+  @override
+  Future<void> saveSnapshot(
+    String ownerId,
+    String dataKey,
+    Object value,
+  ) async {
+    snapshot = value;
+  }
+
+  @override
+  Future<Object?> readSnapshot(String ownerId, String dataKey) async =>
+      snapshot;
+
   @override
   Future<List<Map<String, Object?>>> products(String ownerId) async => [
     {'product_id': 'mini', 'name': 'Cocoa & Milk', 'available_quantity': 5},
   ];
+}
+
+class _Counts extends Fake implements InventoryCounts {
+  final stored = <InventoryCount>[];
+
+  @override
+  Future<List<InventoryCount>> entries(String owner) async => stored.toList();
+
+  @override
+  Future<void> add(String owner, InventoryCount entry) async =>
+      stored.add(entry);
+
+  @override
+  Future<void> remove(
+    String owner,
+    String id, {
+    bool reviewOnly = false,
+  }) async {
+    stored.removeWhere((entry) => entry.id == id);
+  }
 }
 
 Future<_InventoryApi> _openInventory(
@@ -92,19 +132,24 @@ Future<_InventoryApi> _openInventory(
   final tokens = _Tokens();
   final api = _InventoryApi(tokens, canUpdate: enabled);
   final revision = ProductsRevisionCubit();
+  final queue = Future<OfflineSalesQueue>.value(_CatalogQueue());
+  final sync = InventorySync(
+    queue: queue,
+    api: api,
+    tokens: tokens,
+    onKioskStockChanged: revision.increment,
+  );
   addTearDown(revision.close);
+  addTearDown(sync.close);
   await tester.pumpWidget(
     MultiRepositoryProvider(
       providers: [
         RepositoryProvider<TokenStore>.value(value: tokens),
         RepositoryProvider<ApiClient>.value(value: api),
+        RepositoryProvider<InventorySync>.value(value: sync),
         RepositoryProvider<ProductsRevisionCubit>.value(value: revision),
         RepositoryProvider<SalesOrders>.value(
-          value: SalesOrders(
-            queue: Completer<OfflineSalesQueue>().future,
-            api: api,
-            tokens: tokens,
-          ),
+          value: SalesOrders(queue: queue, api: api, tokens: tokens),
         ),
       ],
       child: MaterialApp(home: InventoryScreen(productId: productId)),
@@ -121,15 +166,26 @@ void main() {
       final tokens = _Tokens();
       final api = _InventoryApi(tokens, canUpdate: true);
       final revision = ProductsRevisionCubit();
+      final queue = Future<OfflineSalesQueue>.value(_CatalogQueue());
+      final sync = InventorySync(
+        queue: queue,
+        api: api,
+        tokens: tokens,
+        onKioskStockChanged: revision.increment,
+      );
       final router = GoRouter(
-        initialLocation: '/products',
+        initialLocation: '/inventory',
         routes: [
           GoRoute(
-            path: '/products',
-            builder: (_, _) => const ProductsScreen(),
+            path: '/inventory',
+            builder: (_, _) => const InventoryScreen(),
             routes: [
               GoRoute(
-                path: 'inventory',
+                path: 'products',
+                builder: (_, _) => const ProductsScreen(),
+              ),
+              GoRoute(
+                path: 'edit',
                 builder:
                     (_, state) => InventoryScreen(
                       productId: state.uri.queryParameters['product'],
@@ -141,23 +197,23 @@ void main() {
       );
       addTearDown(revision.close);
       addTearDown(router.dispose);
+      addTearDown(sync.close);
       await tester.pumpWidget(
         MultiRepositoryProvider(
           providers: [
             RepositoryProvider<TokenStore>.value(value: tokens),
             RepositoryProvider<ApiClient>.value(value: api),
+            RepositoryProvider<InventorySync>.value(value: sync),
             RepositoryProvider<ProductsRevisionCubit>.value(value: revision),
             RepositoryProvider<SalesOrders>.value(
-              value: SalesOrders(
-                queue: Future.value(_CatalogQueue()),
-                api: api,
-                tokens: tokens,
-              ),
+              value: SalesOrders(queue: queue, api: api, tokens: tokens),
             ),
           ],
           child: MaterialApp.router(routerConfig: router),
         ),
       );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Products'));
       await tester.pumpAndSettle();
       expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
       expect(find.textContaining('20 loose minis'), findsOneWidget);

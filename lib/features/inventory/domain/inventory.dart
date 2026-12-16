@@ -36,6 +36,17 @@ class InventoryProduct {
     InventoryBalance.boxes => boxes,
     InventoryBalance.loose => looseUnits,
   };
+
+  Map<String, Object?> toJson() => {
+    'id': id,
+    'name': name,
+    'sku': sku,
+    'role': isMini ? 'CHILD' : 'PARENT',
+    'unitsPerBox': unitsPerBox,
+    'kioskStock': kioskStock,
+    'boxes': boxes,
+    'looseUnits': looseUnits,
+  };
 }
 
 class InventorySnapshot {
@@ -53,4 +64,17 @@ class InventorySnapshot {
   final bool mondayOnly;
   final bool canUpdate;
   final List<InventoryProduct> products;
+
+  Map<String, Object?> toJson() => {
+    'locationId': locationId,
+    'locationName': locationName,
+    'mondayOnly': mondayOnly,
+    'canUpdate': canUpdate,
+    'products': products.map((product) => product.toJson()).toList(),
+  };
+
+  bool canCountAt(DateTime now) =>
+      !mondayOnly ||
+      now.toUtc().add(const Duration(hours: 5, minutes: 30)).weekday ==
+          DateTime.monday;
 }

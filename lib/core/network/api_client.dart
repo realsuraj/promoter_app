@@ -47,6 +47,18 @@ class ApiClient {
           return;
         }
         final token = await _tokens.accessToken();
+        final expectedOwner = options.extra['inventoryOwner'];
+        if (expectedOwner != null &&
+            TokenStore.userIdFromAccessToken(token) != expectedOwner) {
+          handler.reject(
+            DioException(
+              requestOptions: options,
+              type: DioExceptionType.cancel,
+              message: 'The inventory account changed.',
+            ),
+          );
+          return;
+        }
         if (token != null && token.isNotEmpty)
           options.headers['Authorization'] = 'Bearer $token';
         handler.next(options);
@@ -169,14 +181,16 @@ class ApiClient {
         '/promoter/location-events/batch';
   }
 
-  Future<InventorySnapshot> getInventory() async {
+  Future<InventorySnapshot> getInventory({String? ownerId}) async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/promoter/inventory',
+      options: Options(extra: {'inventoryOwner': ownerId}),
     );
     return InventorySnapshot.fromJson(response.data!);
   }
 
   Future<void> saveInventoryCount({
+    String? ownerId,
     required String submissionId,
     required String locationId,
     required InventoryProduct product,
@@ -185,6 +199,7 @@ class ApiClient {
   }) async {
     await _dio.put<Map<String, dynamic>>(
       '/promoter/inventory/products/${Uri.encodeComponent(product.id)}',
+      options: Options(extra: {'inventoryOwner': ownerId}),
       data: {
         'submissionId': submissionId,
         'locationId': locationId,
