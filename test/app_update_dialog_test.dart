@@ -38,6 +38,7 @@ void main() {
                   onPressed:
                       () => showDialog<void>(
                         context: context,
+                        barrierDismissible: false,
                         builder:
                             (_) => AppUpdateDialog(
                               updates: updates,
@@ -53,8 +54,8 @@ void main() {
 
     await tester.tap(find.text('Show update'));
     await tester.pumpAndSettle();
-    expect(find.text('App update available'), findsOneWidget);
-    expect(find.textContaining('Version 0.1.2'), findsOneWidget);
+    expect(find.text('App update required'), findsOneWidget);
+    expect(find.textContaining('version 0.1.2'), findsOneWidget);
     await tester.tap(find.text('Download and install'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Allow installs'), findsOneWidget);
@@ -72,14 +73,27 @@ void main() {
       0.5,
     );
 
-    updates.installerOpened.complete();
+    await tester.tapAt(const Offset(5, 5));
+    updates.downloadFinished.complete();
     await tester.pumpAndSettle();
-    expect(find.text('App update available'), findsNothing);
+    expect(updates.installerLaunches, 1);
+
+    await tester.tapAt(const Offset(5, 5));
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('App update required'), findsOneWidget);
+    expect(find.text('Later'), findsNothing);
+    expect(find.textContaining('Update downloaded'), findsOneWidget);
+
+    await tester.tap(find.text('Install update'));
+    await tester.pumpAndSettle();
+    expect(updates.installerLaunches, 2);
   });
 }
 
 class _TestUpdates extends GitHubAppUpdates {
-  final installerOpened = Completer<void>();
+  final downloadFinished = Completer<void>();
+  int installerLaunches = 0;
   bool permissionGranted = false;
   AndroidAppRelease? downloaded;
 
@@ -90,12 +104,17 @@ class _TestUpdates extends GitHubAppUpdates {
   Future<bool> canInstall() async => permissionGranted;
 
   @override
-  Future<void> install(
+  Future<void> download(
     AndroidAppRelease release,
     void Function(double?) onProgress,
   ) {
     downloaded = release;
     onProgress(0.5);
-    return installerOpened.future;
+    return downloadFinished.future;
+  }
+
+  @override
+  Future<void> openInstaller(AndroidAppRelease release) async {
+    installerLaunches++;
   }
 }

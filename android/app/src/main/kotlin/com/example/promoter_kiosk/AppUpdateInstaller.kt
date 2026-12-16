@@ -4,7 +4,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -80,7 +79,7 @@ internal class AppUpdateInstaller(private val activity: Activity) {
         // Android's package installer verifies the signing identity against the installed app.
         val uri = FileProvider.getUriForFile(activity, "$packageName.app_updates", apk)
         activity.startActivity(
-            Intent(Intent.ACTION_VIEW)
+            Intent(Intent.ACTION_INSTALL_PACKAGE)
                 .setDataAndType(uri, "application/vnd.android.package-archive")
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         )

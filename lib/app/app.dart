@@ -49,7 +49,6 @@ class _PromoterAppState extends State<PromoterApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   AppLifecycleListener? _updateLifecycle;
   DateTime? _lastUpdateCheck;
-  int? _announcedBuild;
   AndroidAppRelease? _pendingUpdate;
   bool _reportedInstalledUpdate = false;
   bool _checkingForUpdate = false;
@@ -210,10 +209,8 @@ class _PromoterAppState extends State<PromoterApp> {
       final release = await updates.check();
       if (!mounted) return;
       if (release != null) {
-        if (manual || _announcedBuild != release.build) {
-          _pendingUpdate = release;
-          await _showUpdate(release);
-        }
+        _pendingUpdate = release;
+        await _showUpdate(release);
       } else if (manual) {
         _messenger.currentState?.showSnackBar(
           const SnackBar(content: Text('You are up to date.')),
@@ -251,7 +248,6 @@ class _PromoterAppState extends State<PromoterApp> {
       return;
     }
     _pendingUpdate = null;
-    _announcedBuild = release.build;
     _updateDialogOpen = true;
     try {
       await showDialog<void>(

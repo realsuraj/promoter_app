@@ -62,13 +62,22 @@ class AndroidAppRelease {
 }
 
 class GitHubAppUpdates {
+  GitHubAppUpdates({
+    Dio? http,
+    Future<Directory> Function() cacheDirectory = getTemporaryDirectory,
+  }) : _cacheDirectory = cacheDirectory,
+       _http =
+           http ??
+           Dio(
+             BaseOptions(
+               connectTimeout: const Duration(seconds: 10),
+               receiveTimeout: const Duration(seconds: 30),
+             ),
+           );
+
   static const _android = MethodChannel('promoter_kiosk/app_updates');
-  final Dio _http = Dio(
-    BaseOptions(
-      connectTimeout: const Duration(seconds: 10),
-      receiveTimeout: const Duration(seconds: 30),
-    ),
-  );
+  final Dio _http;
+  final Future<Directory> Function() _cacheDirectory;
 
   Future<AndroidAppRelease?> check() async {
     final build = await _android.invokeMethod<int>('installedBuild');
@@ -89,40 +98,49 @@ class GitHubAppUpdates {
   Future<String?> takeInstalledUpdate() =>
       _android.invokeMethod<String>('takeInstalledUpdate');
 
-  Future<void> install(
+  Future<void> download(
     AndroidAppRelease release,
     void Function(double?) onProgress,
   ) async {
-    final cache = await getTemporaryDirectory();
+    final cache = await _cacheDirectory();
     final directory = await Directory('${cache.path}/updates').create();
     final file = File('${directory.path}/$_apkName');
+    if (await file.exists() && await _matchesDigest(file, release.digest)) {
+      return;
+    }
+
+    final partial = File('${file.path}.part');
     try {
       await _http.downloadUri(
         release.url,
-        file.path,
+        partial.path,
         onReceiveProgress:
             (received, total) =>
                 onProgress(total > 0 ? received / total : null),
       );
       onProgress(null);
-      final sink = Sha256().newHashSink();
-      await for (final chunk in file.openRead()) {
-        sink.add(chunk);
-      }
-      sink.close();
-      final hash = await sink.hash();
-      final hex =
-          hash.bytes
-              .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
-              .join();
-      if ('sha256:$hex' != release.digest) {
+      if (!await _matchesDigest(partial, release.digest)) {
         throw const FormatException('The APK checksum does not match');
       }
-      await _android.invokeMethod<void>('install', release.build);
-    } catch (_) {
-      if (await file.exists()) await file.delete();
-      rethrow;
+      await partial.rename(file.path);
+    } finally {
+      if (await partial.exists()) await partial.delete();
     }
+  }
+
+  Future<void> openInstaller(AndroidAppRelease release) =>
+      _android.invokeMethod<void>('install', release.build);
+
+  Future<bool> _matchesDigest(File file, String digest) async {
+    final sink = Sha256().newHashSink();
+    await for (final chunk in file.openRead()) {
+      sink.add(chunk);
+    }
+    sink.close();
+    final hash = await sink.hash();
+    final hex =
+        hash.bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join();
+    return 'sha256:$hex' == digest;
   }
 
   void close() => _http.close(force: true);

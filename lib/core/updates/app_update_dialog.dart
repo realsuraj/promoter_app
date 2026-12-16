@@ -21,6 +21,7 @@ class AppUpdateDialog extends StatefulWidget {
 class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _working = false;
   bool _waitingForPermission = false;
+  bool _apkReady = false;
   late final AppLifecycleListener _lifecycle;
   double? _progress;
   String? _status;
@@ -66,14 +67,21 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         return;
       }
       _waitingForPermission = false;
-      await widget.updates.install(widget.release, (progress) {
+      await widget.updates.download(widget.release, (progress) {
         if (mounted) setState(() => _progress = progress);
       });
-      if (mounted) Navigator.of(context).pop();
+      if (!mounted) return;
+      setState(() {
+        _apkReady = true;
+        _status =
+            'Update downloaded. Confirm in Android’s installer. '
+            'If you close it, tap Install update to try again.';
+      });
+      await widget.updates.openInstaller(widget.release);
     } catch (_) {
       _waitingForPermission = false;
       if (mounted) {
-        setState(() => _status = 'Could not prepare the update. Try again.');
+        setState(() => _status = 'Could not start the update. Try again.');
       }
     } finally {
       if (mounted) setState(() => _working = false);
@@ -82,15 +90,15 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
 
   @override
   Widget build(BuildContext context) => PopScope(
-    canPop: !_working,
+    canPop: false,
     child: AlertDialog(
-      title: const Text('App update available'),
+      title: const Text('App update required'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Version ${widget.release.version} is ready. Android will ask you to confirm the installation.',
+            'Install version ${widget.release.version} to continue using Promoter UDI.',
           ),
           if (_working) ...[
             const SizedBox(height: 16),
@@ -103,13 +111,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         ],
       ),
       actions: [
-        TextButton(
-          onPressed: _working ? null : () => Navigator.of(context).pop(),
-          child: const Text('Later'),
-        ),
         FilledButton(
           onPressed: _working ? null : () => unawaited(_install()),
-          child: const Text('Download and install'),
+          child: Text(_apkReady ? 'Install update' : 'Download and install'),
         ),
       ],
     ),

@@ -1,3 +1,6 @@
+import 'dart:io';
+
+import 'package:dio/dio.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promoter_kiosk/core/updates/github_app_updates.dart';
 
@@ -51,4 +54,54 @@ void main() {
       expect(AndroidAppRelease.fromGitHub(metadata, 9), isNull);
     }
   });
+
+  test(
+    'reuses a verified APK after reopening and replaces an invalid cache',
+    () async {
+      final cache = await Directory.systemTemp.createTemp(
+        'promoter-update-test-',
+      );
+      addTearDown(() => cache.delete(recursive: true));
+      final bytes = [1, 2, 3];
+      final metadata = release();
+      metadata['assets'][0]['digest'] =
+          'sha256:039058c6f2c0cb492c533b0a4d14ef77cc0f78abccced5287d84a1a2011cfb81';
+      final update = AndroidAppRelease.fromGitHub(metadata, 9)!;
+      var downloadRequests = 0;
+
+      GitHubAppUpdates openUpdater() {
+        final http = Dio();
+        http.interceptors.add(
+          InterceptorsWrapper(
+            onRequest: (options, handler) {
+              downloadRequests++;
+              handler.resolve(
+                Response(
+                  requestOptions: options,
+                  data: ResponseBody.fromBytes(bytes, 200),
+                ),
+              );
+            },
+          ),
+        );
+        final updates = GitHubAppUpdates(
+          http: http,
+          cacheDirectory: () async => cache,
+        );
+        addTearDown(updates.close);
+        return updates;
+      }
+
+      await openUpdater().download(update, (_) {});
+      final reopened = openUpdater();
+      await reopened.download(update, (_) {});
+      expect(downloadRequests, 1);
+
+      final cachedApk = File('${cache.path}/updates/Promoter-Presence.apk');
+      await cachedApk.writeAsBytes([0]);
+      await reopened.download(update, (_) {});
+      expect(downloadRequests, 2);
+      expect(await cachedApk.readAsBytes(), bytes);
+    },
+  );
 }
