@@ -22,6 +22,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   bool _working = false;
   bool _waitingForPermission = false;
   bool _apkReady = false;
+  late bool _fullDownload;
   late final AppLifecycleListener _lifecycle;
   double? _progress;
   String? _status;
@@ -29,6 +30,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
   @override
   void initState() {
     super.initState();
+    _fullDownload = !widget.release.hasPatch;
     _lifecycle = AppLifecycleListener(onResume: _continueAfterPermission);
   }
 
@@ -67,7 +69,9 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         return;
       }
       _waitingForPermission = false;
-      await widget.updates.download(widget.release, (progress) {
+      final download =
+          _fullDownload ? widget.updates.downloadFull : widget.updates.download;
+      await download(widget.release, (progress) {
         if (mounted) setState(() => _progress = progress);
       });
       if (!mounted) return;
@@ -78,6 +82,14 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
             'If you close it, tap Install update to try again.';
       });
       await widget.updates.openInstaller(widget.release);
+    } on ApkPatchUnavailable {
+      if (mounted) {
+        setState(() {
+          _fullDownload = true;
+          _status =
+              'This installed build cannot use the smaller update. You can download the full APK below.';
+        });
+      }
     } catch (_) {
       _waitingForPermission = false;
       if (mounted) {
@@ -113,7 +125,13 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
       actions: [
         FilledButton(
           onPressed: _working ? null : () => unawaited(_install()),
-          child: Text(_apkReady ? 'Install update' : 'Download and install'),
+          child: Text(
+            _apkReady
+                ? 'Install update'
+                : _fullDownload
+                ? 'Download full APK'
+                : 'Download update',
+          ),
         ),
       ],
     ),

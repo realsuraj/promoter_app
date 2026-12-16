@@ -52,7 +52,36 @@ try {
 
     $asset = Join-Path (Split-Path $apk) 'Promoter-Presence.apk'
     Copy-Item -LiteralPath $apk -Destination $asset -Force
-    gh release create $tag $asset --repo $repository --target $commit --latest --title "Promoter UDI $versionName" --notes $Notes
+    $assets = @($asset)
+    $previousReleases = gh api --paginate "repos/$repository/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name as $tag | .assets[] | [$tag, .name, .digest] | @tsv'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not discover previous APKs for incremental updates.' }
+
+    $patchDirectory = 'build/promoter-release'
+    New-Item -ItemType Directory -Path $patchDirectory -Force | Out-Null
+    foreach ($entry in $previousReleases) {
+        $baseTag, $assetName, $digest = $entry -split "`t", 3
+        if ($assetName -ne 'Promoter-Presence.apk') { continue }
+        if ($baseTag -notmatch '^v\d+\.\d+\.\d+\+([1-9]\d*)$' -or [long]$Matches[1] -ge $build) { continue }
+        $baseBuild = $Matches[1]
+        if ($digest -notmatch '^sha256:([a-f0-9]{64})$') { throw "Missing APK checksum for $baseTag." }
+        $baseHash = $Matches[1]
+        $baseApk = Join-Path $patchDirectory "$baseTag.apk"
+        if (!(Test-Path -LiteralPath $baseApk) -or (Get-FileHash -LiteralPath $baseApk).Hash -ne $baseHash) {
+            gh release download $baseTag --repo $repository --pattern 'Promoter-Presence.apk' --output $baseApk --clobber
+            if ($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $baseApk).Hash -ne $baseHash) {
+                throw "Could not verify the previous APK for $baseTag."
+            }
+        }
+
+        $patch = Join-Path $patchDirectory "Promoter-Presence-from-$baseBuild-$baseHash.patch"
+        dart scripts/create-android-patch.dart $baseApk $asset $patch
+        if ($LASTEXITCODE -ne 0) { throw "Could not create the APK patch for $baseTag." }
+        if ((Get-Item -LiteralPath $patch).Length -lt (Get-Item -LiteralPath $asset).Length) {
+            $assets += $patch
+        }
+    }
+
+    gh release create $tag @assets --repo $repository --target $commit --latest --title "Promoter UDI $versionName" --notes $Notes
     if ($LASTEXITCODE -ne 0) { throw 'GitHub release publication failed.' }
 } finally {
     Pop-Location

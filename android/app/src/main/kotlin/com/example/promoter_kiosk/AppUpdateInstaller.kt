@@ -24,6 +24,7 @@ internal class AppUpdateInstaller(private val activity: Activity) {
             try {
                 when (call.method) {
                     "installedBuild" -> result.success(installedBuild())
+                    "installedApkPath" -> result.success(activity.applicationInfo.sourceDir)
                     "takeInstalledUpdate" -> result.success(takeInstalledUpdate())
                     "prepareInstall" -> result.success(prepareInstall())
                     "canInstall" -> result.success(canInstall())

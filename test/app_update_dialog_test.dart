@@ -56,7 +56,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('App update required'), findsOneWidget);
     expect(find.textContaining('version 0.1.2'), findsOneWidget);
-    await tester.tap(find.text('Download and install'));
+    await tester.tap(find.text('Download full APK'));
     await tester.pumpAndSettle();
     expect(find.textContaining('Allow installs'), findsOneWidget);
     expect(updates.downloaded, isNull);
@@ -104,7 +104,7 @@ class _TestUpdates extends GitHubAppUpdates {
   Future<bool> canInstall() async => permissionGranted;
 
   @override
-  Future<void> download(
+  Future<void> downloadFull(
     AndroidAppRelease release,
     void Function(double?) onProgress,
   ) {

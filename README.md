@@ -4,7 +4,9 @@
 
 Download [Promoter-Presence.apk](https://github.com/realsuraj/promoter_app/releases/latest/download/Promoter-Presence.apk) and open it on your Android device. If prompted, allow installation from the browser or file manager that opened the APK. Existing users can install the GitHub APK over the copy distributed from this workstation and keep their app data.
 
-The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. A newer build opens an **App update required** dialog. You can also open **Profile → Settings → Check for updates**. Tap **Download and install**. If Android asks you to allow installation from Promoter UDI, grant it and return to the app to continue. Android's installer opens directly. If you close it, tap **Install update** to reuse the verified APK. After confirming the installation, tap **Open**. The app starts on the installed version, shows an update confirmation, and checks GitHub again.
+The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. A newer build opens an **App update required** dialog. You can also open **Profile → Settings → Check for updates**. Starting with 0.1.4, tap **Download update** to fetch only a patch for your installed GitHub APK. The app verifies the installed APK and the patch, then rebuilds and verifies the signed update on your device. Builds without a matching patch offer **Download full APK** as a separate choice.
+
+If Android asks you to allow installation from Promoter UDI, grant it and return to the app to continue. Android's installer opens directly. If you close it, tap **Install update** to reuse the verified APK. After confirming the installation, tap **Open**. The app starts on the installed version, shows an update confirmation, and checks GitHub again.
 
 ### Publish an Android update
 
@@ -14,7 +16,7 @@ Increase the build number and set the user-facing version in `pubspec.yaml`. Pus
 .\scripts\publish-android-release.ps1 -Notes 'Describe the changes in this release.'
 ```
 
-The script uses the existing workstation Gradle signing key, verifies the APK certificate and version, and publishes `Promoter-Presence.apk` to the latest GitHub Release under a tag such as `v0.1.1+2`. Keep the signing key private and backed up. Future APKs must use the same signing identity for existing installations to accept the update.
+The script verifies the APK certificate and version, then compares it with the signed APKs from earlier GitHub Releases. It uploads a patch for each earlier build when the patch is smaller and reconstructs the new signed APK byte for byte. It also publishes `Promoter-Presence.apk` for first installs and manual recovery. Keep the signing key private and backed up. Future APKs must use the same signing identity for existing installations to accept the update.
 
 ## Connect to the Java backend
 

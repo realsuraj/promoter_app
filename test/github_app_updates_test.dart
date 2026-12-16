@@ -1,10 +1,14 @@
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:cryptography/cryptography.dart';
 import 'package:dio/dio.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:promoter_kiosk/core/updates/github_app_updates.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   Map<String, dynamic> release({String tag = 'v0.10.0+10'}) => {
     'draft': false,
     'prerelease': false,
@@ -92,16 +96,105 @@ void main() {
         return updates;
       }
 
-      await openUpdater().download(update, (_) {});
+      await openUpdater().downloadFull(update, (_) {});
       final reopened = openUpdater();
-      await reopened.download(update, (_) {});
+      await reopened.downloadFull(update, (_) {});
       expect(downloadRequests, 1);
 
       final cachedApk = File('${cache.path}/updates/Promoter-Presence.apk');
       await cachedApk.writeAsBytes([0]);
-      await reopened.download(update, (_) {});
+      await reopened.downloadFull(update, (_) {});
       expect(downloadRequests, 2);
       expect(await cachedApk.readAsBytes(), bytes);
     },
   );
+
+  test('downloads only the matching patch and reconstructs the APK', () async {
+    final cache = await Directory.systemTemp.createTemp('promoter-patch-test-');
+    final installed = await File(
+      '${cache.path}/installed.apk',
+    ).writeAsBytes(List.filled(128, 7));
+    final updatedBytes = [...List.filled(128, 7), 3, 4];
+    final instructions =
+        ByteData(12)
+          ..setInt32(0, -128)
+          ..setInt32(8, 2);
+    final patch = gzip.encode([
+      0x50,
+      0x41,
+      0x50,
+      0x01,
+      ...instructions.buffer.asUint8List(),
+      3,
+      4,
+    ]);
+    final baseHash = await _digest(await installed.readAsBytes());
+    final name = 'Promoter-Presence-from-9-${baseHash.substring(7)}.patch';
+    final metadata = release();
+    metadata['assets'][0]['digest'] = await _digest(updatedBytes);
+    metadata['assets'][0]['size'] = updatedBytes.length;
+    metadata['assets'].add({
+      'name': name,
+      'state': 'uploaded',
+      'digest': await _digest(patch),
+      'size': patch.length,
+      'browser_download_url':
+          'https://github.com/realsuraj/promoter_app/releases/download/v0.10.0%2B10/$name',
+    });
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    const channel = MethodChannel('promoter_kiosk/app_updates');
+    messenger.setMockMethodCallHandler(channel, (call) async => installed.path);
+    final http = Dio();
+    final requested = <String>[];
+    var responseBytes = patch;
+    http.interceptors.add(
+      InterceptorsWrapper(
+        onRequest: (options, handler) {
+          requested.add(options.uri.pathSegments.last);
+          handler.resolve(
+            Response(
+              requestOptions: options,
+              data: ResponseBody.fromBytes(responseBytes, 200),
+            ),
+          );
+        },
+      ),
+    );
+    final updates = GitHubAppUpdates(
+      http: http,
+      cacheDirectory: () async => cache,
+    );
+    addTearDown(() async {
+      updates.close();
+      messenger.setMockMethodCallHandler(channel, null);
+      await cache.delete(recursive: true);
+    });
+
+    final update = AndroidAppRelease.fromGitHub(metadata, 9)!;
+    expect(update.hasPatch, isTrue);
+    expect(AndroidAppRelease.fromGitHub(metadata, 8)?.hasPatch, isFalse);
+    await updates.download(update, (_) {});
+    expect(requested, [name]);
+    final rebuilt = File('${cache.path}/updates/Promoter-Presence.apk');
+    expect(await rebuilt.readAsBytes(), updatedBytes);
+
+    await rebuilt.delete();
+    await installed.writeAsBytes([0]);
+    await expectLater(
+      updates.download(update, (_) {}),
+      throwsA(isA<ApkPatchUnavailable>()),
+    );
+    expect(requested, [name]);
+
+    await installed.writeAsBytes(List.filled(128, 7));
+    responseBytes = [...patch]..[0] = 0;
+    await expectLater(updates.download(update, (_) {}), throwsFormatException);
+    expect(await rebuilt.exists(), isFalse);
+  });
+}
+
+Future<String> _digest(List<int> bytes) async {
+  final hash = await Sha256().hash(bytes);
+  return 'sha256:${hash.bytes.map((byte) => byte.toRadixString(16).padLeft(2, '0')).join()}';
 }

@@ -5,16 +5,34 @@ import 'package:dio/dio.dart';
 import 'package:flutter/services.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'apk_patch.dart';
+
 const _repository = 'realsuraj/promoter_app';
 const _apkName = 'Promoter-Presence.apk';
+final _sha256 = RegExp(r'^sha256:[a-f0-9]{64}$');
+
+class ApkPatchUnavailable implements Exception {
+  const ApkPatchUnavailable();
+}
+
+typedef _ReleaseAsset = ({Uri url, String digest, int? size});
 
 class AndroidAppRelease {
-  const AndroidAppRelease._(this.version, this.build, this.url, this.digest);
+  const AndroidAppRelease._(
+    this.version,
+    this.build,
+    this._apk,
+    this._patch,
+    this._baseDigest,
+  );
 
   final String version;
   final int build;
-  final Uri url;
-  final String digest;
+  final _ReleaseAsset _apk;
+  final _ReleaseAsset? _patch;
+  final String? _baseDigest;
+
+  bool get hasPatch => _patch != null;
 
   static AndroidAppRelease? fromGitHub(
     Map<String, dynamic> release,
@@ -33,31 +51,65 @@ class AndroidAppRelease {
       return null;
     }
 
+    _ReleaseAsset? apk;
+    _ReleaseAsset? patch;
+    String? baseDigest;
+    final patchName = RegExp(
+      '^Promoter-Presence-from-$installedBuild-([a-f0-9]{64})[.]patch\$',
+    );
     for (final asset in assets.whereType<Map>()) {
-      if (asset['name'] != _apkName || asset['state'] != 'uploaded') continue;
-      final download = asset['browser_download_url'];
-      final digest = asset['digest'];
-      if (download is! String ||
-          digest is! String ||
-          !RegExp(r'^sha256:[a-f0-9]{64}$').hasMatch(digest)) {
-        continue;
+      final name = asset['name'];
+      if (name is! String) continue;
+      if (name == _apkName) {
+        apk = _readAsset(asset, tag, name);
+      } else if (patchName.firstMatch(name) case final base?) {
+        final candidate = _readAsset(asset, tag, name);
+        if (candidate?.size != null) {
+          patch = candidate;
+          baseDigest = 'sha256:${base.group(1)}';
+        }
       }
-      final expected = Uri.https(
-        'github.com',
-        '/$_repository/releases/download/$tag/$_apkName',
-      );
-      final url = Uri.tryParse(download);
-      if (url == null ||
-          url.scheme != 'https' ||
-          url.authority != expected.authority ||
-          url.pathSegments.join('/') != expected.pathSegments.join('/') ||
-          url.hasQuery ||
-          url.hasFragment) {
-        continue;
-      }
-      return AndroidAppRelease._(match.group(1)!, build, expected, digest);
     }
-    return null;
+    if (apk == null) return null;
+    final smallerPatch =
+        apk.size != null && patch != null && patch.size! < apk.size!;
+    return AndroidAppRelease._(
+      match.group(1)!,
+      build,
+      apk,
+      smallerPatch ? patch : null,
+      smallerPatch ? baseDigest : null,
+    );
+  }
+
+  static _ReleaseAsset? _readAsset(Map asset, String tag, String name) {
+    final download = asset['browser_download_url'];
+    final digest = asset['digest'];
+    final size = asset['size'];
+    if (asset['state'] != 'uploaded' ||
+        download is! String ||
+        digest is! String ||
+        !_sha256.hasMatch(digest)) {
+      return null;
+    }
+    final expected = Uri.https(
+      'github.com',
+      '/$_repository/releases/download/$tag/$name',
+    );
+    final url = Uri.tryParse(download);
+    if (url == null ||
+        url.scheme != 'https' ||
+        url.authority != expected.authority ||
+        url.pathSegments.join('/') != expected.pathSegments.join('/') ||
+        url.hasQuery ||
+        url.hasFragment) {
+      return null;
+    }
+    return (
+      url: expected,
+      digest: digest,
+      size: size is int && size > 0 ? size : null,
+    );
   }
 }
 
@@ -101,30 +153,91 @@ class GitHubAppUpdates {
   Future<void> download(
     AndroidAppRelease release,
     void Function(double?) onProgress,
-  ) async {
+  ) => _downloadUpdate(release, onProgress, full: false);
+
+  Future<void> downloadFull(
+    AndroidAppRelease release,
+    void Function(double?) onProgress,
+  ) => _downloadUpdate(release, onProgress, full: true);
+
+  Future<void> _downloadUpdate(
+    AndroidAppRelease release,
+    void Function(double?) onProgress, {
+    required bool full,
+  }) async {
     final cache = await _cacheDirectory();
     final directory = await Directory('${cache.path}/updates').create();
     final file = File('${directory.path}/$_apkName');
-    if (await file.exists() && await _matchesDigest(file, release.digest)) {
+    if (await file.exists() &&
+        await _matchesDigest(file, release._apk.digest)) {
       return;
     }
 
     final partial = File('${file.path}.part');
     try {
-      await _http.downloadUri(
-        release.url,
-        partial.path,
-        onReceiveProgress:
-            (received, total) =>
-                onProgress(total > 0 ? received / total : null),
-      );
-      onProgress(null);
-      if (!await _matchesDigest(partial, release.digest)) {
-        throw const FormatException('The APK checksum does not match');
+      if (full) {
+        await _fetch(release._apk, partial, onProgress);
+      } else {
+        await _downloadPatch(release, directory, partial, onProgress);
+        if (!await _matchesDigest(partial, release._apk.digest)) {
+          throw const FormatException(
+            'The rebuilt APK checksum does not match',
+          );
+        }
       }
       await partial.rename(file.path);
     } finally {
       if (await partial.exists()) await partial.delete();
+    }
+  }
+
+  Future<void> _downloadPatch(
+    AndroidAppRelease release,
+    Directory directory,
+    File output,
+    void Function(double?) onProgress,
+  ) async {
+    final asset = release._patch;
+    if (asset == null) throw const ApkPatchUnavailable();
+    final source = await _android.invokeMethod<String>('installedApkPath');
+    if (source == null) throw const ApkPatchUnavailable();
+    final installedApk = File(source);
+    if (!await installedApk.exists() ||
+        !await _matchesDigest(installedApk, release._baseDigest!)) {
+      throw const ApkPatchUnavailable();
+    }
+
+    final patch = File('${directory.path}/update.patch.part');
+    try {
+      await _fetch(asset, patch, onProgress);
+      await applyApkPatch(
+        base: installedApk,
+        patch: patch,
+        output: output,
+        outputSize: release._apk.size!,
+      );
+    } finally {
+      if (await patch.exists()) await patch.delete();
+    }
+  }
+
+  Future<void> _fetch(
+    _ReleaseAsset asset,
+    File file,
+    void Function(double?) onProgress,
+  ) async {
+    await _http.downloadUri(
+      asset.url,
+      file.path,
+      onReceiveProgress:
+          (received, total) => onProgress(total > 0 ? received / total : null),
+    );
+    onProgress(null);
+    if ((asset.size != null && await file.length() != asset.size) ||
+        !await _matchesDigest(file, asset.digest)) {
+      throw const FormatException(
+        'The update download checksum does not match',
+      );
     }
   }
 
