@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import '../../../core/security/token_store.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
@@ -52,6 +53,14 @@ class _ProductsScreenState extends State<ProductsScreen> {
   @override
   Widget build(BuildContext context) => LoackerPage(
     title: 'Products',
+    actions: [
+      TextButton.icon(
+        onPressed: () => context.push('/products/inventory'),
+        icon: const Icon(Icons.inventory_2_outlined),
+        label: const Text('Inventory'),
+        style: TextButton.styleFrom(foregroundColor: Colors.white),
+      ),
+    ],
     child: FutureBuilder<List<Map<String, Object?>>>(
       future: _products,
       builder: (context, snapshot) {

@@ -23,6 +23,7 @@ import '../features/authentication/presentation/password_change_screen.dart';
 import '../features/sales/presentation/sales_screen.dart';
 import '../features/sales/presentation/sales_history_screen.dart';
 import '../features/sales/presentation/products_screen.dart';
+import '../features/inventory/presentation/inventory_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/navigation/promoter_navigation.dart';
 
@@ -128,6 +129,12 @@ class _PromoterAppState extends State<PromoterApp> {
                 GoRoute(
                   path: '/products',
                   builder: (context, state) => const ProductsScreen(),
+                  routes: [
+                    GoRoute(
+                      path: 'inventory',
+                      builder: (context, state) => const InventoryScreen(),
+                    ),
+                  ],
                 ),
               ],
             ),

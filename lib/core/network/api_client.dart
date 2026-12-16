@@ -4,6 +4,7 @@ import 'package:dio/dio.dart';
 
 import '../security/token_store.dart';
 import '../../features/authentication/domain/auth_tokens.dart';
+import '../../features/inventory/domain/inventory.dart';
 import '../../features/sales/domain/models.dart';
 import '../../features/sales/domain/promoter_models.dart';
 
@@ -166,6 +167,34 @@ class ApiClient {
     final url = _dio.options.baseUrl;
     return (url.endsWith('/') ? url.substring(0, url.length - 1) : url) +
         '/promoter/location-events/batch';
+  }
+
+  Future<InventorySnapshot> getInventory() async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/promoter/inventory',
+    );
+    return InventorySnapshot.fromJson(response.data!);
+  }
+
+  Future<void> saveInventoryCount({
+    required String submissionId,
+    required String locationId,
+    required InventoryProduct product,
+    required InventoryBalance balance,
+    required int count,
+  }) async {
+    await _dio.put<Map<String, dynamic>>(
+      '/promoter/inventory/products/${Uri.encodeComponent(product.id)}',
+      data: {
+        'submissionId': submissionId,
+        'locationId': locationId,
+        'balance': balance.apiValue,
+        'quantity': count,
+        'expectedQuantity': product.count(balance),
+        if (balance == InventoryBalance.boxes)
+          'expectedUnitsPerBox': product.unitsPerBox,
+      },
+    );
   }
 
   Future<PromoterProfile> getPromoterProfile() async {
