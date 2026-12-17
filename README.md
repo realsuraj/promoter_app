@@ -2,7 +2,7 @@
 
 ## Install or update on Android
 
-The `dev` branch is for testing. It defaults to the local API and installs on Android as **Promoter UDI Dev**, separately from the release app. GitHub release checks are off by default in dev builds. The release instructions below apply to `main`.
+The `dev` branch is for testing. It defaults to the local API and installs on Android as **Promoter UDI Dev**, separately from the release app. GitHub release checks are off by default in dev builds. The release instructions below apply to `main`. Production APKs use `https://backenduidadmin.udiservice.com/api/v1`.
 
 Download [Promoter-Presence.apk](https://github.com/realsuraj/promoter_app/releases/latest/download/Promoter-Presence.apk) and open it on your Android device. If prompted, allow installation from the browser or file manager that opened the APK. Existing users can install the GitHub APK over the copy distributed from this workstation and keep their app data.
 
