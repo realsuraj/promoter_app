@@ -25,6 +25,146 @@ void main() {
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
 
+  test(
+    'saves one sale per pack and reserves shared stock atomically',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('kiosk-packs-');
+      final queue = await OfflineSalesQueue.open(
+        databaseFile: '${directory.path}/test.db',
+      );
+      addTearDown(() async {
+        await queue.close();
+        await directory.delete(recursive: true);
+      });
+      const owner = 'owner';
+      final products = <Map<String, Object>>[
+        for (final id in ['large', 'small'])
+          {
+            'id': id,
+            'name': id,
+            'sku': id,
+            'sellingPrice': 199,
+            'availableQuantity': 1,
+            'totalQuantity': 2,
+          },
+        {
+          'id': 'child',
+          'name': 'Child',
+          'sku': 'CHILD',
+          'sellingPrice': 0,
+          'availableQuantity': 3,
+          'role': 'CHILD',
+          'parentIds': ['large', 'small'],
+        },
+      ];
+      final items = <Map<String, Object>>[
+        for (final id in ['large', 'small'])
+          {
+            'productId': id,
+            'quantity': 1,
+            'unitPrice': 199,
+            'children': [
+              {'productId': 'child', 'quantity': 2},
+            ],
+          },
+      ];
+      await queue.saveProducts(owner, products);
+      await expectLater(
+        queue.enqueuePacks(
+          ownerId: owner,
+          items: items,
+          useServerCatalog: true,
+        ),
+        throwsStateError,
+      );
+      expect(await queue.recent(owner), isEmpty);
+      expect(
+        (await queue.products(owner)).map((row) => row['available_quantity']),
+        unorderedEquals([1, 1, 3]),
+      );
+
+      await queue.saveProducts(owner, [
+        ...products.take(2),
+        {...products.last, 'availableQuantity': 4},
+      ]);
+      await queue.enqueuePacks(
+        ownerId: owner,
+        items: items,
+        useServerCatalog: true,
+      );
+      final pending = await queue.pending(owner);
+      expect(pending.map((sale) => sale.idempotencyKey).toSet(), hasLength(2));
+      expect(
+        pending.map((sale) => sale.items.single['productId']),
+        unorderedEquals(['large', 'small']),
+      );
+      expect(
+        pending.map((sale) => sale.items.single['quantity']),
+        everyElement(1),
+      );
+      expect(
+        (await queue.products(owner)).map((row) => row['available_quantity']),
+        everyElement(0),
+      );
+      for (final sale in pending) {
+        await queue.markSynced(
+          sale.idempotencyKey,
+          serverTransactionId: 'SALE-${sale.items.single['productId']}',
+        );
+      }
+      final rows = CsvCodec.decode(
+        SalesCsvExport.encode(await queue.exportSnapshot(owner)),
+      );
+      final sales = rows.skip(1).where((row) => row.first == 'sales');
+      expect(
+        sales.map((row) => row[3]),
+        unorderedEquals(pending.map((sale) => sale.idempotencyKey)),
+      );
+      expect(
+        sales.map((row) => row[4]),
+        unorderedEquals(['SALE-large', 'SALE-small']),
+      );
+    },
+  );
+
+  test('refresh replaces the cached items of a split order', () async {
+    final directory = await Directory.systemTemp.createTemp('kiosk-split-');
+    final queue = await OfflineSalesQueue.open(
+      databaseFile: '${directory.path}/test.db',
+    );
+    addTearDown(() async {
+      await queue.close();
+      await directory.delete(recursive: true);
+    });
+    const owner = 'owner';
+    final createdAt = DateTime.now().toUtc().toIso8601String();
+    const large = {'productId': 'large', 'quantity': 1, 'unitPrice': 419};
+    const small = {'productId': 'small', 'quantity': 1, 'unitPrice': 199};
+    final original = {
+      'transactionId': 'SALE-ORIGINAL',
+      'createdAt': createdAt,
+      'status': 'CONFIRMED',
+      'items': [large, small],
+    };
+    await queue.saveServerSales(owner, [original]);
+    await queue.saveServerSales(owner, [
+      {
+        ...original,
+        'items': [large],
+      },
+      {
+        ...original,
+        'transactionId': 'SALE-SPLIT',
+        'items': [small],
+      },
+    ]);
+    final sales = await queue.recent(owner);
+    expect(
+      {for (final sale in sales) sale.serverTransactionId: sale.items.single},
+      {'SALE-ORIGINAL': large, 'SALE-SPLIT': small},
+    );
+  });
+
   for (final version in [1, 3, 4, 7, 8, 12]) {
     test('upgrades schema $version without losing legacy data', () async {
       final directory = await Directory.systemTemp.createTemp(

@@ -4,6 +4,7 @@ import 'dart:convert';
 
 import 'package:path/path.dart' as path;
 import 'package:sqflite/sqflite.dart';
+import 'package:uuid/uuid.dart';
 
 import '../domain/models.dart';
 import '../domain/promoter_models.dart';
@@ -294,39 +295,65 @@ class OfflineSalesQueue {
     bool syncEligible = true,
     bool useServerCatalog = false,
   }) async {
-    final eligible = await _database.transaction((transaction) async {
+    final eligibility = await _enqueueSales(
+      ownerId: ownerId,
+      sales: {idempotencyKey: (items: items, syncEligible: syncEligible)},
+      useServerCatalog: useServerCatalog,
+    );
+    return eligibility.single;
+  }
+
+  Future<void> enqueuePacks({
+    required String ownerId,
+    required List<Map<String, Object>> items,
+    required bool useServerCatalog,
+  }) async {
+    if (items.isEmpty || items.any((item) => item['quantity'] != 1)) {
+      throw StateError('Choose one pack per sale.');
+    }
+    await _enqueueSales(
+      ownerId: ownerId,
+      sales: {
+        for (final item in items)
+          const Uuid().v4(): (
+            items: [item],
+            syncEligible: item['localOnly'] != true,
+          ),
+      },
+      useServerCatalog: useServerCatalog,
+    );
+  }
+
+  Future<List<bool>> _enqueueSales({
+    required String ownerId,
+    required Map<String, ({List<Map<String, Object>> items, bool syncEligible})>
+    sales,
+    required bool useServerCatalog,
+  }) async {
+    final eligibility = await _database.transaction((transaction) async {
       final grants = await transaction.query(
         'local_snapshots',
         where: 'owner_id = ? AND data_key = ?',
         whereArgs: [ownerId, 'access_grant'],
       );
-      if (grants.isEmpty && !syncEligible)
+      if (grants.isEmpty && sales.values.any((sale) => !sale.syncEligible)) {
         throw StateError(
           'Import your administrator access file before recording sales.',
         );
+      }
       final hasServerCatalog =
           useServerCatalog &&
-          syncEligible &&
           (await transaction.query(
             'local_snapshots',
             where: 'owner_id = ? AND data_key = ?',
             whereArgs: [ownerId, 'server_catalog'],
           )).isNotEmpty;
       final grant =
-          grants.isEmpty || hasServerCatalog
+          grants.isEmpty
               ? null
               : jsonDecode(grants.single['value_json']! as String) as Map;
-      final eligible = grant == null && syncEligible;
+      final items = [for (final sale in sales.values) ...sale.items];
       if (items.isEmpty) throw StateError('Select at least one product.');
-      await transaction.insert('queued_sales', {
-        'idempotency_key': idempotencyKey,
-        'owner_id': ownerId,
-        'items_json': jsonEncode(items),
-        'sync_eligible': eligible ? 1 : 0,
-        'access_id': grant?['accessId'],
-        'status': 'PENDING',
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-      });
       final assigned = await transaction.query(
         'catalog_products',
         where: 'owner_id = ?',
@@ -341,10 +368,27 @@ class OfflineSalesQueue {
         if (changed != 1)
           throw StateError('Assigned stock changed. Refresh and try again.');
       }
-      return eligible;
+      final createdAt = DateTime.now().toUtc().toIso8601String();
+      final eligibility = <bool>[];
+      for (final entry in sales.entries) {
+        final sale = entry.value;
+        final eligible =
+            sale.syncEligible && (grant == null || hasServerCatalog);
+        await transaction.insert('queued_sales', {
+          'idempotency_key': entry.key,
+          'owner_id': ownerId,
+          'items_json': jsonEncode(sale.items),
+          'sync_eligible': eligible ? 1 : 0,
+          'access_id': eligible ? null : grant?['accessId'],
+          'status': 'PENDING',
+          'created_at': createdAt,
+        });
+        eligibility.add(eligible);
+      }
+      return eligibility;
     });
     _ordersChanged.add(null);
-    return eligible;
+    return eligibility;
   }
 
   Future<void> importAccessPackage(Map<String, dynamic> package) async {
@@ -823,12 +867,13 @@ class OfflineSalesQueue {
           limit: 1,
         );
         if (alreadyStored.isNotEmpty) {
-          // Server timestamps are always UTC. Refresh previously cached rows
-          // so records saved before the API started returning an explicit Z
-          // timezone no longer land on the wrong local day.
+          // Refresh existing orders in case their items were corrected on the server.
           await transaction.update(
             'queued_sales',
-            serverFields,
+            {
+              ...serverFields,
+              if (items.isNotEmpty) 'items_json': jsonEncode(items),
+            },
             where: 'owner_id = ? AND server_transaction_id = ?',
             whereArgs: [ownerId, transactionId],
           );

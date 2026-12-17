@@ -70,6 +70,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('4 packs available'), findsOneWidget);
+    expect(find.text('Packs'), findsOneWidget);
+    expect(find.text('1'), findsOneWidget);
+    expect(find.byType(TextField), findsNWidgets(2));
     expect(find.text('Selected 2 / 2 pieces'), findsOneWidget);
     expect(find.text('5 available'), findsOneWidget);
     expect(find.text('Out of stock'), findsOneWidget);

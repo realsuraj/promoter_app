@@ -192,7 +192,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(Card), findsNothing);
       expect(tester.getSize(find.byType(LoackerSplash)), size);
-      final logo = tester.getRect(find.byType(LoackerLogo));
+      final logo = tester.getRect(find.byType(PromoterLogo));
       expect(logo.left, greaterThanOrEqualTo(0));
       expect(logo.right, lessThanOrEqualTo(size.width));
       expect(logo.bottom, lessThanOrEqualTo(size.height));
@@ -337,7 +337,7 @@ void main() {
                 'x' +
                 size.height.toInt().toString(),
           );
-          expect(find.text('Record Order').hitTestable(), findsOneWidget);
+          expect(find.text('Record Sales').hitTestable(), findsOneWidget);
           expect(
             tester.getSize(find.byKey(const ValueKey('loacker-header'))).height,
             loackerHeaderHeight,

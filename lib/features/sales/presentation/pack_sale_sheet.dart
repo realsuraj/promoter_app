@@ -154,9 +154,7 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                       final item = _items[parent.id];
                       final stock = _packStockLabel(parent.availableQuantity);
                       final quantity =
-                          item == null
-                              ? stock
-                              : 'Selected: ${item['quantity']} packs | $stock';
+                          item == null ? stock : '1 pack selected | $stock';
                       return Padding(
                         padding: const EdgeInsets.symmetric(vertical: 8),
                         child: Row(
@@ -193,7 +191,7 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                   ),
                 const SizedBox(height: 10),
                 Text(
-                  'Transaction total: ${money.format(total)}',
+                  'Total: ${money.format(total)}',
                   style: const TextStyle(
                     fontWeight: FontWeight.w700,
                     fontSize: 16,
@@ -202,7 +200,13 @@ class _PackSaleSheetState extends State<PackSaleSheet> {
                 const SizedBox(height: 12),
                 FilledButton(
                   onPressed: _saving || _items.isEmpty ? null : _save,
-                  child: Text(_saving ? 'Saving...' : 'Save sale'),
+                  child: Text(
+                    _saving
+                        ? 'Saving...'
+                        : _items.length > 1
+                        ? 'Save ${_items.length} sales'
+                        : 'Save sale',
+                  ),
                 ),
               ],
             ),
@@ -229,7 +233,6 @@ class _PackContentsSheet extends StatefulWidget {
 }
 
 class _PackContentsSheetState extends State<_PackContentsSheet> {
-  late int _packs = widget.initial?['quantity'] as int? ?? 1;
   late final Map<String, int> _quantities = {
     for (final raw in widget.initial?['children'] as List? ?? const [])
       (raw as Map)['productId'] as String: raw['quantity'] as int,
@@ -237,7 +240,7 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
   String? _error;
   int get _selected =>
       _quantities.values.fold(0, (sum, quantity) => sum + quantity);
-  int get _required => widget.parent.totalQuantity * _packs;
+  int get _required => widget.parent.totalQuantity;
 
   int _availableStock(Product child) =>
       child.availableQuantity - (widget.reserved[child.id] ?? 0);
@@ -285,11 +288,8 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
   }
 
   void _confirm() {
-    if (_packs > widget.parent.availableQuantity || _packs < 1) {
-      _unavailable(widget.parent, () {
-        _packs = 1;
-        _quantities.clear();
-      });
+    if (widget.parent.availableQuantity < 1) {
+      _unavailable(widget.parent, _quantities.clear);
       return;
     }
     if (widget.children.isNotEmpty && _selected != _required) {
@@ -310,7 +310,7 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
       'productId': widget.parent.id,
       'productName': widget.parent.name,
       'sku': widget.parent.sku,
-      'quantity': _packs,
+      'quantity': 1,
       'unitPrice': widget.parent.price,
       'localOnly': widget.parent.localOnly,
       'children': contents,
@@ -356,31 +356,15 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                     ],
                   ),
                   const Divider(),
-                  Row(
+                  const Row(
                     children: [
-                      const Expanded(
+                      Expanded(
                         child: Text(
                           'Packs',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      _QuantityStepper(
-                        value: _packs,
-                        onChanged: (quantity) {
-                          if (quantity < 1) return;
-                          if (quantity > widget.parent.availableQuantity) {
-                            _unavailable(widget.parent, () {
-                              _packs = 1;
-                              _quantities.clear();
-                            });
-                            return;
-                          }
-                          setState(() {
-                            _packs = quantity;
-                            _error = null;
-                          });
-                        },
-                      ),
+                      Text('1'),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -451,7 +435,7 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                     ),
                   const SizedBox(height: 12),
                   Text(
-                    'Pack total: ${NumberFormat.currency(locale: 'en_IN', symbol: '\u20b9', decimalDigits: 2).format(widget.parent.price * _packs)}',
+                    'Pack total: ${NumberFormat.currency(locale: 'en_IN', symbol: '\u20b9', decimalDigits: 2).format(widget.parent.price)}',
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 10),

@@ -9,7 +9,6 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
-import 'package:uuid/uuid.dart';
 
 import '../../../core/security/token_store.dart';
 import '../../../core/network/api_client.dart';
@@ -65,7 +64,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   DateTime? _punchedShiftEnd;
   bool _punchBusy = false;
   bool _attendanceBackgroundRestricted = false;
-  final Map<String, int> _cartQuantities = <String, int>{};
   List<Map<String, Object>> _cartItems = [];
 
   @override
@@ -445,10 +443,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           )
           .toList(growable: false);
 
-  Future<String> _saveAndSyncSale(
-    List<Map<String, Object>> items,
-    String key,
-  ) async {
+  Future<void> _saveSales(List<Map<String, Object>> items) async {
     final queue = await _offlineQueue;
     final ownerId = await _ownerId;
     if (ownerId == null) {
@@ -457,48 +452,41 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       );
     }
     final offlineSession = await _tokens.isOfflineSession();
-    final syncEligible = await queue.enqueue(
+    await queue.enqueuePacks(
       ownerId: ownerId,
-      idempotencyKey: key,
       items: items,
-      syncEligible: items.every((item) => item['localOnly'] != true),
       useServerCatalog:
           !offlineSession && await _tokens.authenticatedUserId() == ownerId,
     );
-    if (!syncEligible) {
-      await _loadQueuedSales();
-      return 'LOCAL_ONLY';
-    }
-    if (offlineSession) {
-      await _loadQueuedSales();
-      return 'PENDING';
-    }
-    if (!_hasNetwork || await _tokens.authenticatedUserId() != ownerId) {
-      await queue.recordFailure(key, 'Waiting for a network connection.');
-      await _loadQueuedSales();
-      return 'PENDING';
-    }
+    if (!mounted) return;
+    setState(() {
+      _cartItems = [];
+      _products = _loadLocalProducts();
+      _summary = _loadLocalSummary();
+    });
+    final message =
+        items.length == 1
+            ? 'Sale saved.'
+            : '${items.length} sales saved separately.';
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(SnackBar(content: Text(message)));
+    unawaited(_loadQueuedSales());
+    if (!offlineSession && _hasNetwork) unawaited(_syncAfterSave());
+  }
+
+  Future<void> _syncAfterSave() async {
     try {
-      final serverTransactionId = await _api.recordSaleItems(
-        items: _serverItems(items),
-        idempotencyKey: key,
-      );
-      await queue.markSynced(key, serverTransactionId: serverTransactionId);
-      await _loadQueuedSales();
-      return 'SYNCED';
-    } on DioException catch (error) {
-      await _recordSyncFailure(queue, key, error);
-      await _loadQueuedSales();
-      final status = error.response?.statusCode;
-      if (status == 409) return 'REQUIRES_REVIEW';
-      if (status != null && status >= 400 && status < 500 && status != 401) {
-        return 'REJECTED';
-      }
-      return 'PENDING';
+      // An in-flight sync may have read the queue before these sales were saved.
+      await _refreshing;
     } catch (error) {
-      await queue.recordFailure(key, error.toString());
-      await _loadQueuedSales();
-      return 'PENDING';
+      debugPrint('Sales refresh failed: $error');
+    }
+    if (!mounted) return;
+    try {
+      await _refreshAndSync();
+    } catch (error) {
+      debugPrint('Sales refresh after saving failed: $error');
     }
   }
 
@@ -742,8 +730,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             icon: const KioskIcon('plus', size: 22, color: Colors.white),
             label:
                 _cartItemCount == 0
-                    ? 'Record Order'
-                    : 'Record Order \u00B7 $_cartItemCount item' +
+                    ? 'Record Sales'
+                    : 'Record Sales \u00B7 $_cartItemCount item' +
                         (_cartItemCount == 1 ? '' : 's'),
             onPressed: _showSaleSheet,
           ),
@@ -989,8 +977,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     },
   );
 
-  int get _cartItemCount =>
-      _cartQuantities.values.fold(0, (sum, quantity) => sum + quantity);
+  int get _cartItemCount => _cartItems.length;
 
   Future<void> _showSaleSheet() async {
     List<Product> products;
@@ -1014,7 +1001,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       );
       return;
     }
-    final saleIdempotencyKey = const Uuid().v4();
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -1026,43 +1012,9 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             initialItems: _cartItems,
             onChanged: (items) {
               if (!mounted) return;
-              setState(() {
-                _cartItems = items;
-                _cartQuantities
-                  ..clear()
-                  ..addEntries(
-                    items.map(
-                      (item) => MapEntry(
-                        item['productId']! as String,
-                        item['quantity']! as int,
-                      ),
-                    ),
-                  );
-              });
+              setState(() => _cartItems = items);
             },
-            onSave: (items) async {
-              final status = await _saveAndSyncSale(items, saleIdempotencyKey);
-              if (!mounted) return;
-              setState(() {
-                _cartItems = [];
-                _cartQuantities.clear();
-              });
-              unawaited(_refresh());
-              final offline = await _tokens.isOfflineSession();
-              if (!mounted ||
-                  (offline && (status == 'LOCAL_ONLY' || status == 'PENDING')))
-                return;
-              final message = switch (status) {
-                'SYNCED' => 'Sale recorded and synchronized.',
-                'REJECTED' => 'Sale rejected. Check History for details.',
-                'REQUIRES_REVIEW' =>
-                  'Sale needs administrator review. Check History.',
-                _ => 'Sale saved on this device for sync or export.',
-              };
-              ScaffoldMessenger.of(
-                context,
-              ).showSnackBar(SnackBar(content: Text(message)));
-            },
+            onSave: _saveSales,
           ),
     );
   }
