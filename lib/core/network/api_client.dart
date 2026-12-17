@@ -11,7 +11,7 @@ import '../../features/sales/domain/promoter_models.dart';
 class ApiClient {
   static const _defaultBaseUrl = String.fromEnvironment(
     'API_BASE_URL',
-    defaultValue: 'https://backenduidadmin.resolvepro.in/api/v1',
+    defaultValue: 'http://10.0.2.2:8080/api/v1',
   );
 
   ApiClient(this._tokens, {String baseUrl = _defaultBaseUrl})

@@ -2,6 +2,8 @@
 
 ## Install or update on Android
 
+The `dev` branch is for testing. It defaults to the local API and installs on Android as **Promoter UDI Dev**, separately from the release app. GitHub release checks are off by default in dev builds. The release instructions below apply to `main`.
+
 Download [Promoter-Presence.apk](https://github.com/realsuraj/promoter_app/releases/latest/download/Promoter-Presence.apk) and open it on your Android device. If prompted, allow installation from the browser or file manager that opened the APK. Existing users can install the GitHub APK over the copy distributed from this workstation and keep their app data.
 
 The app checks GitHub on startup and when returning to the foreground, at most once every 30 minutes per session. A newer build opens an **App update required** dialog. You can also open **Profile → Settings → Check for updates**. Starting with 0.1.4, tap **Download update** to fetch only a patch for your installed GitHub APK. The app verifies the installed APK and the patch, then rebuilds and verifies the signed update on your device. Builds without a matching patch offer **Download full APK** as a separate choice.
@@ -20,13 +22,13 @@ The script verifies the APK certificate and version, then compares it with the s
 
 ## Connect to the Java backend
 
-Online sign-in is the default. IDE launches and new APK builds use `https://backenduidadmin.resolvepro.in/api/v1` when `API_BASE_URL` is omitted.
+Start the API using the [shared local setup](https://github.com/realsuraj/promoter_backend/blob/dev/LOCAL-DEVELOPMENT.md). Dev builds use the Android emulator host alias `http://10.0.2.2:8080/api/v1` when `API_BASE_URL` is omitted.
 
 ```sh
 flutter build apk --debug
 ```
 
-To use a local backend, start the service in `../java-backend` and pass its reachable address with `--dart-define=API_BASE_URL=...`. For an Android Studio emulator using the host alias, pass `--dart-define=API_BASE_URL=http://10.0.2.2:8080/api/v1`. Sign in with the employee ID and account password issued by the administrator.
+Use `flutter run` for the Android emulator. For a USB-connected Android phone, run `adb reverse tcp:8080 tcp:8080`, then `flutter run --dart-define=API_BASE_URL=http://127.0.0.1:8080/api/v1`. Sign in with a promoter account from the test database.
 
 The app uses the Java service for authentication, products, sales, profiles, and attendance. For accounts signed in online, it uses saved data during an outage and retries eligible sales and attendance when the connection returns. Sales created from an administrator's access-file catalog keep their CSV import workflow.
 

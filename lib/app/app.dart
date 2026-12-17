@@ -62,7 +62,10 @@ class _PromoterAppState extends State<PromoterApp> {
   @override
   void initState() {
     super.initState();
-    _updates = Platform.isAndroid ? GitHubAppUpdates() : null;
+    _updates =
+        Platform.isAndroid && const bool.fromEnvironment('ENABLE_APP_UPDATES')
+            ? GitHubAppUpdates()
+            : null;
     _installedVersion = AppVersion.installed();
     _backButtonDispatcher = _UpdateBackButtonDispatcher(
       () => _pendingUpdate != null,
