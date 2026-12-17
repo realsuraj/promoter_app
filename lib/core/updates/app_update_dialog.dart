@@ -5,6 +5,38 @@ import 'package:flutter/material.dart';
 import 'app_version.dart';
 import 'github_app_updates.dart';
 
+/// Keeps the required update above the router as its pages are replaced.
+class AppUpdateOverlay extends StatelessWidget {
+  const AppUpdateOverlay({super.key, required this.child, this.dialog});
+
+  final Widget child;
+  final Widget? dialog;
+
+  @override
+  Widget build(BuildContext context) {
+    final prompt = dialog;
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        ExcludeSemantics(
+          excluding: prompt != null,
+          child: ExcludeFocus(excluding: prompt != null, child: child),
+        ),
+        if (prompt != null) ...[
+          const ModalBarrier(dismissible: false, color: Colors.black54),
+          SafeArea(
+            child: Semantics(
+              scopesRoute: true,
+              explicitChildNodes: true,
+              child: FocusScope(autofocus: true, child: prompt),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 class AppUpdateDialog extends StatefulWidget {
   const AppUpdateDialog({
     super.key,

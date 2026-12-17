@@ -42,6 +42,7 @@ class PromoterApp extends StatefulWidget {
 
 class _PromoterAppState extends State<PromoterApp> {
   late final GoRouter _router;
+  late final _UpdateBackButtonDispatcher _backButtonDispatcher;
   late final AuthCubit _authCubit;
   late final StreamSubscription<AuthState> _authSubscription;
   StreamSubscription<List<SharedMediaFile>>? _shareSubscription;
@@ -53,17 +54,19 @@ class _PromoterAppState extends State<PromoterApp> {
   final _messenger = GlobalKey<ScaffoldMessengerState>();
   AppLifecycleListener? _updateLifecycle;
   DateTime? _lastUpdateCheck;
-  AndroidAppRelease? _pendingUpdate;
+  ({AndroidAppRelease release, AppVersion? installed})? _pendingUpdate;
   bool _reportedInstalledUpdate = false;
   bool _checkingForUpdate = false;
   bool _manualVersionCheck = false;
-  bool _updateDialogOpen = false;
 
   @override
   void initState() {
     super.initState();
     _updates = Platform.isAndroid ? GitHubAppUpdates() : null;
     _installedVersion = AppVersion.installed();
+    _backButtonDispatcher = _UpdateBackButtonDispatcher(
+      () => _pendingUpdate != null,
+    );
     _authCubit = AuthCubit(
       AuthRepositoryImpl(
         api: context.read<ApiClient>(),
@@ -173,7 +176,6 @@ class _PromoterAppState extends State<PromoterApp> {
       _router.refresh();
       unawaited(_processPendingSharedFile());
     });
-    _router.routerDelegate.addListener(_onRouteChanged);
     _shareSubscription = ReceiveSharingIntent.instance.getMediaStream().listen(
       _handleSharedFiles,
     );
@@ -201,29 +203,17 @@ class _PromoterAppState extends State<PromoterApp> {
     _updateCheckTimer?.cancel();
     _updates?.close();
     _authSubscription.cancel();
-    _router.routerDelegate.removeListener(_onRouteChanged);
     _shareSubscription?.cancel();
     _authCubit.close();
     _router.dispose();
     super.dispose();
   }
 
-  void _onRouteChanged() {
-    if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
-      unawaited(_checkForUpdates());
-    }
-  }
-
   Future<void> _checkForUpdates({bool manual = false}) async {
     final updates = _updates;
-    if (!mounted || updates == null || _updateDialogOpen) return;
+    if (!mounted || updates == null || _pendingUpdate != null) return;
     if (manual) _manualVersionCheck = true;
     if (_checkingForUpdate) return;
-    final pending = _pendingUpdate;
-    if (!manual && pending != null) {
-      await _showUpdate(pending);
-      return;
-    }
     final now = DateTime.now();
     final lastCheck = _lastUpdateCheck;
     if (!manual &&
@@ -247,10 +237,10 @@ class _PromoterAppState extends State<PromoterApp> {
       final release = await updates.check(build);
       if (!mounted) return;
       if (release.build > build) {
-        _pendingUpdate = release;
-        await _showUpdate(release);
+        setState(
+          () => _pendingUpdate = (release: release, installed: installed),
+        );
       } else {
-        _pendingUpdate = null;
         if (_manualVersionCheck) {
           await _showVersionStatus(
             installed: installed,
@@ -303,35 +293,6 @@ class _PromoterAppState extends State<PromoterApp> {
       _messenger.currentState?.showSnackBar(
         SnackBar(content: Text('Updated to version $version.')),
       );
-    }
-  }
-
-  Future<void> _showUpdate(AndroidAppRelease release) async {
-    final updates = _updates;
-    final installed = await _installedVersion;
-    if (!mounted) return;
-    final dialogContext = _router.routerDelegate.navigatorKey.currentContext;
-    if (_updateDialogOpen ||
-        updates == null ||
-        dialogContext == null ||
-        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
-      return;
-    }
-    _pendingUpdate = null;
-    _updateDialogOpen = true;
-    try {
-      await showDialog<void>(
-        context: dialogContext,
-        barrierDismissible: false,
-        builder:
-            (_) => AppUpdateDialog(
-              updates: updates,
-              release: release,
-              installedVersion: installed,
-            ),
-      );
-    } finally {
-      _updateDialogOpen = false;
     }
   }
 
@@ -554,7 +515,32 @@ class _PromoterAppState extends State<PromoterApp> {
           ),
         ),
       ),
-      routerConfig: _router,
+      routeInformationProvider: _router.routeInformationProvider,
+      routeInformationParser: _router.routeInformationParser,
+      routerDelegate: _router.routerDelegate,
+      backButtonDispatcher: _backButtonDispatcher,
+      builder:
+          (context, child) => AppUpdateOverlay(
+            child: child!,
+            dialog: switch (_pendingUpdate) {
+              final update? => AppUpdateDialog(
+                updates: _updates!,
+                release: update.release,
+                installedVersion: update.installed,
+              ),
+              null => null,
+            },
+          ),
     ),
   );
+}
+
+class _UpdateBackButtonDispatcher extends RootBackButtonDispatcher {
+  _UpdateBackButtonDispatcher(this.updateRequired);
+
+  final bool Function() updateRequired;
+
+  @override
+  Future<bool> didPopRoute() async =>
+      updateRequired() || await super.didPopRoute();
 }
