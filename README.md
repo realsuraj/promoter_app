@@ -20,7 +20,7 @@ The script verifies the APK certificate and version, then compares it with the s
 
 ## Connect to the Java backend
 
-Online sign-in is the default. IDE launches and the workspace's `Promoter-Presence.apk` use `https://backend.resolvepro.in/api/v1` when `API_BASE_URL` is omitted.
+Online sign-in is the default. IDE launches and new APK builds use `https://backenduidadmin.udiservice.com/api/v1` when `API_BASE_URL` is omitted.
 
 ```sh
 flutter build apk --debug
