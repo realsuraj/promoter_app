@@ -1,9 +1,12 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:promoter_kiosk/core/network/api_client.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/features/attendance/data/attendance_tracking_service.dart';
+import 'package:promoter_kiosk/features/attendance/domain/local_attendance_day.dart';
 import 'package:promoter_kiosk/features/sales/data/offline_sales_queue.dart';
 import 'package:promoter_kiosk/features/sales/domain/promoter_models.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -12,6 +15,7 @@ class _Tokens extends TokenStore {
   _Tokens() : super(const FlutterSecureStorage());
 
   bool offline = true;
+  bool consent = false;
 
   @override
   Future<bool> isOfflineSession() async => offline;
@@ -20,18 +24,46 @@ class _Tokens extends TokenStore {
   @override
   Future<String?> importedAccessId() async => 'grant';
   @override
-  Future<bool> locationConsentGiven() async => false;
+  Future<bool> locationConsentGiven() async => consent;
+}
+
+class _Location extends GeolocatorPlatform {
+  Position? fix;
+  int requests = 0;
+
+  @override
+  Future<bool> isLocationServiceEnabled() async => true;
+
+  @override
+  Future<LocationPermission> checkPermission() async =>
+      LocationPermission.always;
+
+  @override
+  Future<LocationAccuracyStatus> getLocationAccuracy() async =>
+      LocationAccuracyStatus.precise;
+
+  @override
+  Future<Position> getCurrentPosition({
+    LocationSettings? locationSettings,
+  }) async {
+    requests++;
+    return fix!;
+  }
 }
 
 class _Api extends ApiClient {
   _Api(TokenStore tokens) : super(tokens);
 
   late PromoterProfile profile;
+  late AttendanceSnapshot attendanceToday;
   String? requestedLocation;
   String? requestedPromoter;
 
   @override
   Future<PromoterProfile> getPromoterProfile() async => profile;
+
+  @override
+  Future<AttendanceSnapshot> getAttendanceToday() async => attendanceToday;
 
   @override
   Future<void> requestKioskCoordinates({
@@ -49,7 +81,7 @@ class _Api extends ApiClient {
 }
 
 void main() {
-  TestWidgetsFlutterBinding.ensureInitialized();
+  final binding = TestWidgetsFlutterBinding.ensureInitialized();
   sqfliteFfiInit();
   databaseFactory = databaseFactoryFfi;
   late OfflineSalesQueue queue;
@@ -63,10 +95,10 @@ void main() {
     'shiftId': 'assigned',
   };
 
-  Position fix({bool mocked = false}) => Position(
+  Position fix({bool mocked = false, DateTime? timestamp}) => Position(
     longitude: 72.8,
     latitude: 19.1,
-    timestamp: DateTime.now(),
+    timestamp: timestamp ?? DateTime.now(),
     accuracy: 8,
     altitude: 0,
     altitudeAccuracy: 0,
@@ -78,6 +110,7 @@ void main() {
   );
 
   setUp(() async {
+    FlutterSecureStorage.setMockInitialValues({});
     queue = await OfflineSalesQueue.open(databaseFile: inMemoryDatabasePath);
     await queue.saveProfile('promoter', profile);
     tokens = _Tokens();
@@ -90,6 +123,105 @@ void main() {
   });
 
   tearDown(() => queue.close());
+
+  test(
+    'online punch-in checks for a punch already synced from another device',
+    () async {
+      tokens.offline = false;
+      api.profile = PromoterProfile.fromJson({
+        ...profile,
+        'latitude': 19.1,
+        'longitude': 72.8,
+      });
+      final now = DateTime.now().toUtc();
+      api.attendanceToday = AttendanceSnapshot.fromJson({
+        'date': LocalAttendanceDay.fromProfile(api.profile, now)['work_date'],
+        'firstPunchInAt': now.toIso8601String(),
+      });
+
+      await expectLater(
+        service.punchIn(),
+        throwsA(
+          isA<StateError>().having(
+            (error) => error.message,
+            'message',
+            'You already punched in for this work date.',
+          ),
+        ),
+      );
+      expect(await queue.presence('online-account'), isEmpty);
+    },
+  );
+
+  test(
+    'Android saves the first GPS fix with the only punch for the work date',
+    () async {
+      const attendance = MethodChannel('promoter_kiosk/attendance');
+      const notifications = MethodChannel('promoter_kiosk/notifications');
+      final previousLocation = GeolocatorPlatform.instance;
+      final location = _Location();
+      GeolocatorPlatform.instance = location;
+      debugDefaultTargetPlatformOverride = TargetPlatform.android;
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        attendance,
+        (_) async => null,
+      );
+      binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        notifications,
+        (_) async => true,
+      );
+      addTearDown(() async {
+        await service.stop();
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          attendance,
+          null,
+        );
+        binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          notifications,
+          null,
+        );
+        debugDefaultTargetPlatformOverride = null;
+        GeolocatorPlatform.instance = previousLocation;
+      });
+      tokens.consent = true;
+      await queue.saveProfile('promoter', {
+        ...profile,
+        'latitude': 19.1,
+        'longitude': 72.8,
+      });
+
+      // A bad GPS reading leaves the user free to retry.
+      location.fix = fix(
+        timestamp: DateTime.now().subtract(const Duration(minutes: 1)),
+      );
+      await expectLater(service.punchIn(), throwsStateError);
+      expect(await queue.presence('promoter'), isEmpty);
+      expect(await queue.pendingLocationEvents('promoter'), isEmpty);
+
+      location.fix = fix();
+      await service.punchIn();
+      final punch = (await queue.presence('promoter')).single;
+      final event =
+          (await queue.pendingLocationEvents('promoter')).single.event;
+      expect(event, containsPair('presenceId', punch['presence_id']));
+      expect(event, containsPair('punchedAt', punch['checked_in_at']));
+      expect(event, containsPair('latitude', 19.1));
+      expect(event, containsPair('longitude', 72.8));
+      expect(event, containsPair('accuracyMeters', 8));
+      expect(event, containsPair('presenceStatus', 'IN'));
+      expect(event, containsPair('locationId', 'site'));
+      expect(event['deviceId'], isNotEmpty);
+      expect(event['sequence'], 1);
+
+      await service.punchOut();
+      await expectLater(service.punchIn(), throwsStateError);
+      expect(location.requests, 2);
+      expect(
+        (await queue.presence('promoter')).single['checked_out_at'],
+        isNotNull,
+      );
+    },
+  );
 
   test(
     'missing, incomplete, or legacy device coordinates block punch creation',

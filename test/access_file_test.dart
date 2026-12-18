@@ -37,6 +37,49 @@ void main() {
     expect(issued['accessId'], isNotEmpty);
   });
 
+  test(
+    'one punch per assigned work date including an overnight shift',
+    () async {
+      await queue.saveProfile('promoter', {
+        'id': 'promoter',
+        'locationId': 'site',
+        'locationName': 'Kiosk',
+        'shiftStartsAt': '22:00',
+        'shiftEndsAt': '06:00',
+        'shiftTimezone': 'Asia/Kolkata',
+      });
+      await queue.checkIn(
+        'promoter',
+        'first',
+        at: DateTime.parse('2026-12-18T22:00:00+05:30'),
+      );
+      await queue.checkOut(
+        'promoter',
+        'first',
+        at: DateTime.parse('2026-12-19T01:00:00+05:30'),
+      );
+      await expectLater(
+        queue.checkIn(
+          'promoter',
+          'same-day',
+          at: DateTime.parse('2026-12-19T02:00:00+05:30'),
+        ),
+        throwsStateError,
+      );
+      await queue.checkIn(
+        'promoter',
+        'next-day',
+        at: DateTime.parse('2026-12-19T22:00:00+05:30'),
+      );
+      expect(
+        (await queue.presence(
+          'promoter',
+        )).map((row) => row['attendance_day_id']),
+        ['promoter/2026-12-19', 'promoter/2026-12-18'],
+      );
+    },
+  );
+
   test('wrong passwords and changed files leave storage untouched', () async {
     final service = OfflineAccessService(queue: Future.value(queue));
     await expectLater(
