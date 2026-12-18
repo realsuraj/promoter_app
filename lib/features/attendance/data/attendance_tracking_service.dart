@@ -253,6 +253,7 @@ class AttendanceTrackingService {
         position.isMocked ||
         !position.accuracy.isFinite ||
         position.accuracy <= 0 ||
+        position.accuracy > 10000 ||
         position.accuracy > 100 ||
         DateTime.now().difference(position.timestamp).abs() >
             const Duration(minutes: 2)) {
@@ -274,6 +275,24 @@ class AttendanceTrackingService {
   Future<void> punchIn() async {
     final (:ownerId, :assigned) = await _assignment();
     _requireKiosk(assigned);
+    final queue = await _queue;
+    final now = DateTime.now().toUtc();
+    final day = LocalAttendanceDay.fromProfile(assigned, now);
+    await queue.saveProfile(ownerId, assigned.toJson());
+    await queue.requireUnusedPunchDay(ownerId, day['id']! as String);
+    if (!await _tokens.isOfflineSession()) {
+      try {
+        final today = await _api.getAttendanceToday();
+        if (today.workDate == day['work_date'] &&
+            today.firstPunchInAt != null) {
+          throw StateError('You already punched in for this work date.');
+        }
+      } on DioException catch (error) {
+        final status = error.response?.statusCode;
+        if (status != null && status < 500) rethrow;
+        // The device can still check its saved punches while disconnected.
+      }
+    }
     if (!await _tokens.locationConsentGiven()) {
       throw StateError('Enable location access before punching in.');
     }
@@ -296,62 +315,91 @@ class AttendanceTrackingService {
       }
     }
 
-    final punchedAt = DateTime.now().toUtc();
-    final queue = await _queue;
     final previous = await queue.openPresenceId(ownerId);
+    final previousEnd = await _tokens.punchedInShiftEnd();
+    if (previous != null && previousEnd != null && now.isBefore(previousEnd)) {
+      throw StateError('Punch out of your current shift first.');
+    }
+
+    final Position position;
+    try {
+      position = await Geolocator.getCurrentPosition(
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 30),
+        ),
+      );
+    } on TimeoutException {
+      throw StateError(
+        'GPS could not get a location. Move to an open area and retry.',
+      );
+    }
+    final capturedAt = position.timestamp.toUtc();
+    final age = DateTime.now().toUtc().difference(capturedAt);
+    if (!PromoterProfile.validCoordinates(
+          position.latitude,
+          position.longitude,
+        ) ||
+        !position.accuracy.isFinite ||
+        position.accuracy <= 0 ||
+        age.isNegative ||
+        age > const Duration(seconds: 30)) {
+      throw StateError(
+        'GPS did not return a fresh location. Try punching in again.',
+      );
+    }
+    if (await _tokens.userId() != ownerId) {
+      throw StateError('Sign in again before punching in.');
+    }
+    final punchedAt = DateTime.fromMillisecondsSinceEpoch(
+      capturedAt.millisecondsSinceEpoch,
+      isUtc: true,
+    );
     if (previous != null) {
-      final previousEnd = await _tokens.punchedInShiftEnd();
-      if (previousEnd != null && punchedAt.isBefore(previousEnd)) return;
-      final record = (await queue.presence(
-        ownerId,
-      )).firstWhere((row) => row['presence_id'] == previous);
       await queue.checkOut(
         ownerId,
         previous,
-        at: previousEnd ?? DateTime.parse(record['checked_in_at']! as String),
+        at:
+            previousEnd != null && previousEnd.isBefore(punchedAt)
+                ? previousEnd
+                : punchedAt,
       );
     }
     final presenceId = const Uuid().v4();
-    await queue.saveProfile(ownerId, assigned.toJson());
-    await queue.checkIn(ownerId, presenceId, at: punchedAt);
-    try {
-      await _tokens.savePunchIn(
-        punchedAt,
-        punchedAt.add(const Duration(hours: 24)),
-        presenceId: presenceId,
-      );
-      unawaited(_syncPunches(ownerId));
-      await start();
-    } catch (_) {
-      await punchOut();
-      rethrow;
-    }
-    // Android collects and commits fixes in its own foreground service.
-    if (defaultTargetPlatform == TargetPlatform.android) return;
-    try {
-      final position = await Geolocator.getCurrentPosition(
-        locationSettings: _locationSettings(),
-      );
-      await _recordPosition(position);
-    } catch (_) {
-      // The active location stream will save the first available fix.
-    }
+    final event = await _locationEvent(
+      queue,
+      assigned,
+      position,
+      punchedAt,
+      presenceId,
+    );
+    await queue.checkIn(
+      ownerId,
+      presenceId,
+      at: punchedAt,
+      locationEvent: event,
+    );
+    await _tokens.savePunchIn(
+      punchedAt,
+      punchedAt.add(const Duration(hours: 24)),
+      presenceId: presenceId,
+    );
+    await start();
   }
 
   Future<void> punchOut() async {
     final checkedOutAt = DateTime.now().toUtc();
+    final ownerId = await _tokens.userId();
+    final presenceId = await _tokens.punchedPresenceId();
+    if (ownerId != null && presenceId != null) {
+      final queue = await _queue;
+      if (await queue.openPresenceId(ownerId) == presenceId) {
+        await queue.checkOut(ownerId, presenceId, at: checkedOutAt);
+      }
+      unawaited(_syncPunches(ownerId));
+    }
     try {
       await stop();
-      final ownerId = await _tokens.userId();
-      final presenceId = await _tokens.punchedPresenceId();
-      if (ownerId != null && presenceId != null) {
-        try {
-          await (await _queue).checkOut(ownerId, presenceId, at: checkedOutAt);
-          unawaited(_syncPunches(ownerId));
-        } catch (_) {
-          // The local presence may already have been closed on this device.
-        }
-      }
     } finally {
       await _tokens.clearPunchIn();
     }
@@ -558,41 +606,14 @@ class AttendanceTrackingService {
               const Duration(minutes: 10)) {
         return;
       }
-      final deviceId = await _tokens.locationDeviceId();
       final queue = await _queue;
-      final distance =
-          profile.hasGeofence
-              ? Geolocator.distanceBetween(
-                position.latitude,
-                position.longitude,
-                profile.latitude!,
-                profile.longitude!,
-              )
-              : null;
-      final sequence = await queue.nextLocationSequence(deviceId);
-      final event = <String, Object?>{
-        'attendanceDay': LocalAttendanceDay.fromProfile(profile, punchedAt),
-        'eventId': const Uuid().v4(),
-        'latitude': position.latitude,
-        'longitude': position.longitude,
-        'accuracyMeters': position.accuracy,
-        'capturedAt': capturedAt.toIso8601String(),
-        'punchedAt': punchedAt.toIso8601String(),
-        'source': 'FUSED',
-        'mockLocation': position.isMocked,
-        'deviceId': deviceId,
-        'sequence': sequence,
-        'accessId': await _tokens.importedAccessId(),
-        'presenceId': await _tokens.punchedPresenceId(),
-        'presenceStatus':
-            distance == null
-                ? 'UNKNOWN'
-                : distance <= profile.geofenceRadiusMeters
-                ? 'IN'
-                : 'OUT',
-        'distanceMeters': distance,
-        'locationId': profile.locationId,
-      };
+      final event = await _locationEvent(
+        queue,
+        profile,
+        position,
+        punchedAt,
+        await _tokens.punchedPresenceId(),
+      );
       await queue.enqueueLocationEvent(ownerId: ownerId, event: event);
       final offlineMode = await _tokens.isOfflineSession();
       if (!offlineMode) await _syncPending(ownerId);
@@ -605,6 +626,48 @@ class AttendanceTrackingService {
     } finally {
       _recordingPosition = false;
     }
+  }
+
+  Future<Map<String, Object?>> _locationEvent(
+    OfflineSalesQueue queue,
+    PromoterProfile profile,
+    Position position,
+    DateTime punchedAt,
+    String? presenceId,
+  ) async {
+    final deviceId = await _tokens.locationDeviceId();
+    final distance =
+        profile.hasGeofence
+            ? Geolocator.distanceBetween(
+              position.latitude,
+              position.longitude,
+              profile.latitude!,
+              profile.longitude!,
+            )
+            : null;
+    return {
+      'attendanceDay': LocalAttendanceDay.fromProfile(profile, punchedAt),
+      'eventId': const Uuid().v4(),
+      'latitude': position.latitude,
+      'longitude': position.longitude,
+      'accuracyMeters': position.accuracy,
+      'capturedAt': position.timestamp.toUtc().toIso8601String(),
+      'punchedAt': punchedAt.toIso8601String(),
+      'source': 'FUSED',
+      'mockLocation': position.isMocked,
+      'deviceId': deviceId,
+      'sequence': await queue.nextLocationSequence(deviceId),
+      'accessId': await _tokens.importedAccessId(),
+      'presenceId': presenceId,
+      'presenceStatus':
+          distance == null
+              ? 'UNKNOWN'
+              : distance <= profile.geofenceRadiusMeters
+              ? 'IN'
+              : 'OUT',
+      'distanceMeters': distance,
+      'locationId': profile.locationId,
+    };
   }
 
   Future<void> _syncPending(String ownerId) async {

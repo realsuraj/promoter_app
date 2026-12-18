@@ -139,15 +139,21 @@ class PromoterPhoto {
   PromoterPhoto.fromJson(Map<String, dynamic> json)
     : id = json['id'] as String,
       url = json['imageUrl'] as String,
-      isProfile = json['kind'] == 'PROFILE',
+      kind = json['kind'] as String?,
       uploadedAt = DateTime.parse(json['uploadedAt'] as String);
 
   final String id;
   final String url;
-  final bool isProfile;
+  final String? kind;
   final DateTime uploadedAt;
 
-  String get label => isProfile ? 'Profile photo' : 'Work photo';
+  bool get isProfile => kind == 'PROFILE';
+
+  String get label => switch (kind) {
+    'PROFILE' => 'Profile photo',
+    'PUNCH_IN' => 'Punch-in photo',
+    _ => 'Work photo',
+  };
 }
 
 class AttendanceSnapshot {
@@ -163,6 +169,8 @@ class AttendanceSnapshot {
     required this.locationId,
     required this.expectedMinutes,
     this.sampleCount = 0,
+    this.workDate,
+    this.firstPunchInAt,
   });
 
   final String dailyStatus;
@@ -176,6 +184,8 @@ class AttendanceSnapshot {
   final String? locationId;
   final int? expectedMinutes;
   final int sampleCount;
+  final String? workDate;
+  final DateTime? firstPunchInAt;
 
   DateTime? get lastVerification => lastDeparture ?? firstArrival;
 
@@ -193,6 +203,8 @@ class AttendanceSnapshot {
         locationId: json['locationId'] as String?,
         expectedMinutes: (json['expectedMinutes'] as num?)?.toInt(),
         sampleCount: (json['sampleCount'] as num?)?.toInt() ?? 0,
+        workDate: json['date'] as String?,
+        firstPunchInAt: _date(json['firstPunchInAt']),
       );
 }
 

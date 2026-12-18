@@ -10,6 +10,10 @@ import '../attendance/data/attendance_tracking_service.dart';
 import '../attendance/presentation/location_setup_screen.dart';
 import '../../core/security/token_store.dart';
 import '../inventory/data/inventory_sync.dart';
+import '../profile/presentation/promoter_photo_upload.dart';
+import '../sales/data/offline_sales_queue.dart';
+
+class PunchInNotification extends Notification {}
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
 /// navigator and screen state while the user switches between sections.
@@ -27,6 +31,10 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   InventorySync? _inventory;
   StreamSubscription<List<ConnectivityResult>>? _network;
   Timer? _retryInventory;
+  bool _photoPromptOpen = false;
+  bool _wasBackgrounded = false;
+  bool _starting = true;
+  String? _uploadedPunchId;
 
   @override
   void initState() {
@@ -50,16 +58,81 @@ class _PromoterNavigationState extends State<PromoterNavigation>
       });
       _syncInventory();
     }
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_showLocationConsentIfNeeded());
-    });
+    WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_onOpen()));
+  }
+
+  Future<void> _onOpen() async {
+    try {
+      await _showLocationConsentIfNeeded();
+    } finally {
+      _starting = false;
+    }
+    await _showPunchPhotoIfNeeded();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _wasBackgrounded = true;
+    }
     if (state == AppLifecycleState.resumed) {
       unawaited(_resumeTracking());
       _syncInventory();
+      if (_wasBackgrounded) unawaited(_showPunchPhotoIfNeeded());
+      _wasBackgrounded = false;
+    }
+  }
+
+  Future<void> _showPunchPhotoIfNeeded() async {
+    if (!mounted || _starting || _photoPromptOpen) return;
+    _photoPromptOpen = true;
+    final tokens = context.read<TokenStore>();
+    try {
+      final owner = await tokens.userId();
+      final punchId = await tokens.punchedPresenceId();
+      final shiftEnd = await tokens.punchedInShiftEnd();
+      if (owner == null ||
+          punchId == null ||
+          punchId == _uploadedPunchId ||
+          shiftEnd == null ||
+          !DateTime.now().isBefore(shiftEnd)) {
+        return;
+      }
+      final queue = await OfflineSalesQueue.open();
+      const completedPhoto = 'uploaded_punch_photo';
+      if (await queue.readSnapshot(owner, completedPhoto) == punchId) return;
+      final recovered = await recoverPromoterPhoto(owner, punchId: punchId);
+      if (!mounted ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
+          await tokens.userId() != owner ||
+          await tokens.punchedPresenceId() != punchId ||
+          !mounted) {
+        return;
+      }
+      final url = await Navigator.of(context, rootNavigator: true).push<String>(
+        MaterialPageRoute(
+          builder:
+              (_) => PromoterPhotoUpload(
+                owner: owner,
+                profile: false,
+                punchId: punchId,
+                recovered: recovered,
+              ),
+        ),
+      );
+      if (url == null) return;
+      _uploadedPunchId = punchId;
+      await queue.saveSnapshot(owner, completedPhoto, punchId);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Punch-in photo uploaded.')),
+        );
+      }
+    } catch (error) {
+      debugPrint('Could not open punch-in photo: ${error.runtimeType}');
+    } finally {
+      _photoPromptOpen = false;
     }
   }
 
@@ -101,15 +174,21 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   @override
   Widget build(BuildContext context) {
     final selectedIndex = widget.navigationShell.currentIndex;
-    return Scaffold(
-      body: widget.navigationShell,
-      bottomNavigationBar: PromoterBottomBar(
-        selectedIndex: selectedIndex,
-        onSelected:
-            (index) => widget.navigationShell.goBranch(
-              index,
-              initialLocation: index == selectedIndex,
-            ),
+    return NotificationListener<PunchInNotification>(
+      onNotification: (_) {
+        unawaited(_showPunchPhotoIfNeeded());
+        return true;
+      },
+      child: Scaffold(
+        body: widget.navigationShell,
+        bottomNavigationBar: PromoterBottomBar(
+          selectedIndex: selectedIndex,
+          onSelected:
+              (index) => widget.navigationShell.goBranch(
+                index,
+                initialLocation: index == selectedIndex,
+              ),
+        ),
       ),
     );
   }

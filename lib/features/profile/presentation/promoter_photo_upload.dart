@@ -22,13 +22,17 @@ class RecoveredPhoto {
   final bool profile;
 }
 
-Future<RecoveredPhoto?> recoverPromoterPhoto(String owner) async {
+Future<RecoveredPhoto?> recoverPromoterPhoto(
+  String owner, {
+  String? punchId,
+}) async {
   if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
   final queue = await OfflineSalesQueue.open();
   final pending = await queue.readSnapshot(owner, _pickerState);
   if (pending is! Map ||
       pending['camera'] is! bool ||
-      pending['profile'] is! bool)
+      pending['profile'] is! bool ||
+      pending['punchId'] != punchId)
     return null;
   try {
     final result = await ImagePicker().retrieveLostData();
@@ -50,11 +54,13 @@ class PromoterPhotoUpload extends StatefulWidget {
     required this.owner,
     required this.profile,
     this.recovered,
+    this.punchId,
   });
 
   final String owner;
   final bool profile;
   final RecoveredPhoto? recovered;
+  final String? punchId;
 
   @override
   State<PromoterPhotoUpload> createState() => _PromoterPhotoUploadState();
@@ -68,6 +74,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
   DateTime? _capturedAt;
   String? _message;
   bool _busy = false;
+  bool get _workPhoto => !widget.profile && widget.punchId == null;
 
   @override
   void initState() {
@@ -94,6 +101,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       await queue.saveSnapshot(widget.owner, _pickerState, {
         'camera': source == ImageSource.camera,
         'profile': widget.profile,
+        if (widget.punchId != null) 'punchId': widget.punchId,
       });
       XFile? photo;
       try {
@@ -190,11 +198,14 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       _message = null;
     });
     try {
-      final position = widget.profile ? null : await _workLocation();
+      final position = _workPhoto ? await _workLocation() : null;
       if (!mounted || await tokens.userId() != widget.owner || !mounted) return;
       final url = await api.uploadPromoterPhoto(jpeg, {
-        'uploadId': _uploadId,
-        'kind': widget.profile ? 'PROFILE' : 'WORK',
+        'uploadId': widget.punchId ?? _uploadId,
+        'kind':
+            widget.punchId != null
+                ? 'PUNCH_IN'
+                : (widget.profile ? 'PROFILE' : 'WORK'),
         'source': _source == ImageSource.camera ? 'CAMERA' : 'GALLERY',
         if (_capturedAt != null)
           'capturedAt': _capturedAt!.toUtc().toIso8601String(),
@@ -224,7 +235,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
         setState(
           () =>
               _message =
-                  'Could not get a GPS fix. Try again with location turned on.',
+                  _workPhoto
+                      ? 'Could not get a GPS fix. Try again with location turned on.'
+                      : 'Could not upload photo. Try again.',
         );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -234,73 +247,87 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
   @override
   Widget build(BuildContext context) {
     final photo = _photo;
-    return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.profile ? 'Profile photo' : 'Upload work photo'),
-      ),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (photo != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(12),
-              child: Image.memory(
-                photo,
-                height: 290,
-                fit: BoxFit.contain,
-                semanticLabel: 'Photo preview',
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: Text(
+            widget.punchId != null
+                ? 'Punch-in photo'
+                : (widget.profile ? 'Profile photo' : 'Upload work photo'),
+          ),
+        ),
+        body: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (widget.punchId != null)
+              const Text('Add a photo for this punch-in, or skip for now.'),
+            if (photo != null)
+              ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: Image.memory(
+                  photo,
+                  height: 290,
+                  fit: BoxFit.contain,
+                  semanticLabel: 'Photo preview',
+                ),
               ),
+            const SizedBox(height: 12),
+            Wrap(
+              spacing: 12,
+              runSpacing: 8,
+              children: [
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _pick(ImageSource.camera),
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('Camera'),
+                ),
+                OutlinedButton.icon(
+                  onPressed: _busy ? null : () => _pick(ImageSource.gallery),
+                  icon: const Icon(Icons.photo_library_outlined),
+                  label: const Text('Gallery'),
+                ),
+              ],
             ),
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 12,
-            runSpacing: 8,
-            children: [
-              OutlinedButton.icon(
-                onPressed: _busy ? null : () => _pick(ImageSource.camera),
-                icon: const Icon(Icons.photo_camera_outlined),
-                label: const Text('Camera'),
+            if (_workPhoto) ...[
+              const SizedBox(height: 16),
+              const Text(
+                'Your GPS location is recorded when you upload this work photo.',
               ),
-              OutlinedButton.icon(
-                onPressed: _busy ? null : () => _pick(ImageSource.gallery),
-                icon: const Icon(Icons.photo_library_outlined),
-                label: const Text('Gallery'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _note,
+                maxLength: 300,
+                maxLines: 2,
+                enabled: !_busy,
+                decoration: const InputDecoration(labelText: 'Note (optional)'),
               ),
             ],
-          ),
-          if (!widget.profile) ...[
-            const SizedBox(height: 16),
-            const Text(
-              'Your GPS location is recorded when you upload this work photo.',
-            ),
             const SizedBox(height: 12),
-            TextField(
-              controller: _note,
-              maxLength: 300,
-              maxLines: 2,
-              enabled: !_busy,
-              decoration: const InputDecoration(labelText: 'Note (optional)'),
-            ),
-          ],
-          const SizedBox(height: 12),
-          if (_message != null)
-            Padding(
-              padding: const EdgeInsets.only(bottom: 12),
-              child: Text(
-                _message!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+            if (_message != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Text(
+                  _message!,
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
               ),
+            FilledButton(
+              onPressed: _busy || photo == null ? null : _upload,
+              child: const Text('Upload photo'),
             ),
-          FilledButton(
-            onPressed: _busy || photo == null ? null : _upload,
-            child: const Text('Upload photo'),
-          ),
-          if (_busy)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: LinearProgressIndicator(),
-            ),
-        ],
+            if (widget.punchId != null)
+              TextButton(
+                onPressed: _busy ? null : () => Navigator.of(context).pop(),
+                child: const Text('Skip'),
+              ),
+            if (_busy)
+              const Padding(
+                padding: EdgeInsets.only(top: 12),
+                child: LinearProgressIndicator(),
+              ),
+          ],
+        ),
       ),
     );
   }
