@@ -571,10 +571,32 @@ class OfflineSalesQueue {
     return rows.isEmpty ? null : rows.first['presence_id']! as String;
   }
 
+  Future<void> requireUnusedPunchDay(String ownerId, String dayId) =>
+      _database.transaction((db) => _requireUnusedPunchDay(db, ownerId, dayId));
+
+  Future<void> _requireUnusedPunchDay(
+    DatabaseExecutor db,
+    String ownerId,
+    String dayId,
+  ) async {
+    await _linkLegacyAttendance(db, ownerId);
+    final punches = await db.query(
+      'local_presence',
+      columns: ['presence_id'],
+      where: 'owner_id = ? AND attendance_day_id = ?',
+      whereArgs: [ownerId, dayId],
+      limit: 1,
+    );
+    if (punches.isNotEmpty) {
+      throw StateError('You already punched in for this work date.');
+    }
+  }
+
   Future<void> checkIn(
     String ownerId,
     String presenceId, {
     DateTime? at,
+    Map<String, Object?>? locationEvent,
   }) async {
     await _database.transaction((transaction) async {
       final grants = await transaction.query(
@@ -618,9 +640,18 @@ class OfflineSalesQueue {
               ? null
               : jsonDecode(grants.single['value_json']! as String) as Map;
       final checkedIn = (at ?? DateTime.now()).toUtc().toIso8601String();
-      final day = await _linkDay(transaction, ownerId, {
-        'capturedAt': checkedIn,
-      });
+      final day = await _linkDay(
+        transaction,
+        ownerId,
+        locationEvent ?? {'capturedAt': checkedIn},
+      );
+      if (day != null) {
+        await _requireUnusedPunchDay(
+          transaction,
+          ownerId,
+          day['id']! as String,
+        );
+      }
       await transaction.insert('local_presence', {
         'presence_id': presenceId,
         'owner_id': ownerId,
@@ -630,6 +661,15 @@ class OfflineSalesQueue {
         'location_name': profile['locationName'],
         'checked_in_at': checkedIn,
       });
+      if (locationEvent != null) {
+        await _insertLocationEvent(
+          transaction,
+          ownerId,
+          locationEvent,
+          day?['id'],
+          ConflictAlgorithm.abort,
+        );
+      }
     });
   }
 
@@ -668,19 +708,34 @@ class OfflineSalesQueue {
     required String ownerId,
     required Map<String, Object?> event,
   }) async {
-    final eventId = event['eventId']! as String;
     await _database.transaction((transaction) async {
       final day = await _linkDay(transaction, ownerId, event);
-      await transaction.insert('queued_location_events', {
-        'event_id': eventId,
-        'owner_id': ownerId,
-        'attendance_day_id': day?['id'],
-        'event_json': jsonEncode(event),
-        'captured_at': event['capturedAt'],
-        'status': 'PENDING',
-        'created_at': DateTime.now().toUtc().toIso8601String(),
-      }, conflictAlgorithm: ConflictAlgorithm.ignore);
+      await _insertLocationEvent(
+        transaction,
+        ownerId,
+        event,
+        day?['id'],
+        ConflictAlgorithm.ignore,
+      );
     });
+  }
+
+  Future<void> _insertLocationEvent(
+    DatabaseExecutor db,
+    String ownerId,
+    Map<String, Object?> event,
+    Object? dayId,
+    ConflictAlgorithm conflictAlgorithm,
+  ) async {
+    await db.insert('queued_location_events', {
+      'event_id': event['eventId']! as String,
+      'owner_id': ownerId,
+      'attendance_day_id': dayId,
+      'event_json': jsonEncode(event),
+      'captured_at': event['capturedAt'],
+      'status': 'PENDING',
+      'created_at': DateTime.now().toUtc().toIso8601String(),
+    }, conflictAlgorithm: conflictAlgorithm);
   }
 
   Future<List<QueuedLocationEvent>> pendingLocationEvents(

@@ -21,6 +21,7 @@ import '../../attendance/data/attendance_tracking_service.dart';
 import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
+import '../../navigation/promoter_navigation.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
 import '../data/sales_orders.dart';
@@ -231,9 +232,15 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       await attendance.checkPunchInKiosk();
       if (!mounted) return;
       if (!await ensureAttendanceLocationAccess(context) || !mounted) return;
-      await attendance.punchIn();
-      await _loadPunchState();
-      if (mounted) setState(() => _profile = _loadLocalProfile());
+      try {
+        await attendance.punchIn();
+      } finally {
+        await _loadPunchState();
+      }
+      if (mounted) {
+        setState(() => _profile = _loadLocalProfile());
+        PunchInNotification().dispatch(context);
+      }
     } on MissingKioskCoordinates catch (error) {
       if (mounted) {
         final sent = await promptForKioskCoordinates(context, error.profile);
@@ -267,6 +274,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       }
     } catch (error) {
       if (mounted) {
+        await _loadPunchState();
+        if (!mounted) return;
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Could not punch out: $error')));
