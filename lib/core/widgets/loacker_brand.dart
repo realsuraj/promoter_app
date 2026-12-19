@@ -7,17 +7,17 @@ const loackerRed = Color(0xFFC81020);
 const loackerInk = Color(0xFF192134);
 const loackerPaper = Color(0xFFFFFCFA);
 
-class PromoterLogo extends StatelessWidget {
-  const PromoterLogo({super.key, this.width = 130});
+class UdiEmployerLogo extends StatelessWidget {
+  const UdiEmployerLogo({super.key, this.width = 130});
 
   final double width;
 
   @override
   Widget build(BuildContext context) => Image.asset(
-    'assets/branding/promoter_logo.png',
+    'assets/branding/udi_employer_logo.png',
     width: width,
     fit: BoxFit.contain,
-    semanticLabel: 'Promoter',
+    semanticLabel: 'UDI Employer',
   );
 }
 
@@ -138,7 +138,7 @@ class LoackerSplash extends StatelessWidget {
                   top: h * (wide ? .18 : .19),
                   left: wide ? w * .06 : (w - logoWidth) / 2,
                   width: logoWidth,
-                  child: PromoterLogo(width: logoWidth),
+                  child: UdiEmployerLogo(width: logoWidth),
                 ),
                 Positioned(
                   top: h * (wide ? .10 : .355),
@@ -156,26 +156,6 @@ class LoackerSplash extends StatelessWidget {
                     'assets/loacker/wafers.png',
                     fit: BoxFit.contain,
                     excludeFromSemantics: true,
-                  ),
-                ),
-                Positioned(
-                  top: h * (wide ? .58 : .79),
-                  left: 0,
-                  right: wide ? w * .5 : 0,
-                  child: const Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.person_outline, color: Colors.white, size: 24),
-                      SizedBox(width: 10),
-                      Text(
-                        'Promoter App',
-                        style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w500,
-                        ),
-                      ),
-                    ],
                   ),
                 ),
                 Positioned(
@@ -208,8 +188,13 @@ class LoackerSplash extends StatelessWidget {
 }
 
 class LoackerLoginLayout extends StatelessWidget {
-  const LoackerLoginLayout({super.key, required this.form});
+  const LoackerLoginLayout({
+    super.key,
+    required this.form,
+    this.title = "Promoter Login",
+  });
   final Widget form;
+  final String title;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -228,7 +213,7 @@ class LoackerLoginLayout extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Promoter Login',
+            this.title,
             textAlign: TextAlign.center,
             style: TextStyle(
               fontSize: compact ? 21 : 23,
@@ -261,24 +246,26 @@ class LoackerLoginLayout extends StatelessWidget {
             fit: StackFit.expand,
             children: [
               Positioned(
-                top: height * .10,
-                left: 0,
-                right: 0,
-                child: Center(
-                  child: PromoterLogo(
-                    width: math.min(
-                      side ? 205 : math.min(bounds.maxWidth * .53, height),
-                      240,
-                    ),
-                  ),
-                ),
-              ),
-              Positioned(
                 bottom: 0,
                 left: 0,
                 right: 0,
                 height: height * .61,
                 child: const LoackerLandscape(fit: BoxFit.fill),
+              ),
+              Positioned(
+                top: height * (side ? .10 : .035),
+                left: 0,
+                right: 0,
+                child: Center(
+                  child: UdiEmployerLogo(
+                    width: math.min(
+                      side
+                          ? bounds.maxWidth * .36
+                          : math.min(bounds.maxWidth * .76, height * 1.55),
+                      320,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),

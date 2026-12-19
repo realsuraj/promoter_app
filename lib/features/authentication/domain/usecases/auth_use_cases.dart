@@ -9,8 +9,8 @@ class RestoreSession {
 class SignIn {
   const SignIn(this.repository);
   final AuthRepository repository;
-  Future<void> call(String login, String password) =>
-      repository.signIn(login, password);
+  Future<void> call(String login, String password, {String? role}) =>
+      repository.signIn(login, password, role: role);
 }
 
 class SignInWithAccessFile {

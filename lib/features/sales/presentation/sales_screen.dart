@@ -22,6 +22,7 @@ import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
 import '../../navigation/promoter_navigation.dart';
+import '../../profile/presentation/promoter_photo_upload.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/return_export_service.dart';
 import '../data/sales_orders.dart';
@@ -164,6 +165,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (punchedIn && !_isOfflineMode)
+          OutlinedButton.icon(
+            onPressed:
+                _punchBusy
+                    ? null
+                    : () =>
+                        PunchInNotification(addMore: true).dispatch(context),
+            icon: const Icon(Icons.add_a_photo_outlined),
+            label: const Text('Add store photos to attendance'),
+          ),
       ],
     );
   }
@@ -236,10 +247,10 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         await attendance.punchIn();
       } finally {
         await _loadPunchState();
-      }
-      if (mounted) {
-        setState(() => _profile = _loadLocalProfile());
-        PunchInNotification().dispatch(context);
+        if (mounted && _isPunchedIn) {
+          setState(() => _profile = _loadLocalProfile());
+          PunchInNotification(openCamera: true).dispatch(context);
+        }
       }
     } on MissingKioskCoordinates catch (error) {
       if (mounted) {
@@ -750,9 +761,39 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     );
   }
 
+  Future<void> _reportIssue() async {
+    final owner = await _ownerId;
+    final offline = await _tokens.isOfflineSession();
+    if (!mounted || owner == null) return;
+    if (offline) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Sign in online to send an issue report.'),
+        ),
+      );
+      return;
+    }
+    final sent = await Navigator.of(context, rootNavigator: true).push<String>(
+      MaterialPageRoute(
+        builder:
+            (_) =>
+                PromoterPhotoUpload(owner: owner, profile: false, issue: true),
+      ),
+    );
+    if (mounted && sent != null)
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Issue sent to your manager.')),
+      );
+  }
+
   Widget _homeSalesDetails() => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
+      OutlinedButton.icon(
+        onPressed: _reportIssue,
+        icon: const Icon(Icons.report_problem_outlined),
+        label: const Text('Report an issue'),
+      ),
       Row(
         children: [
           const Expanded(

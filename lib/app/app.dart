@@ -27,6 +27,7 @@ import '../features/sales/presentation/products_screen.dart';
 import '../features/inventory/presentation/inventory_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/navigation/promoter_navigation.dart';
+import '../features/trackers/tracker_screen.dart';
 
 const _navy = Color(0xFF192134);
 const _blue = Color(0xFFC91622);
@@ -97,6 +98,11 @@ class _PromoterAppState extends State<PromoterApp> {
         if (auth.requiresPasswordChange) {
           return location == '/change-password' ? null : '/change-password';
         }
+        final role = await tokens.role();
+        if (role == 'ASM' || role == 'STORE_MANAGER') {
+          return location == '/trackers' ? null : '/trackers';
+        }
+        if (location == '/trackers') return '/sales';
         if (location == '/change-password' ||
             location == '/' ||
             location == '/login') {
@@ -113,6 +119,10 @@ class _PromoterAppState extends State<PromoterApp> {
         GoRoute(
           path: '/change-password',
           builder: (context, state) => const PasswordChangeScreen(),
+        ),
+        GoRoute(
+          path: '/trackers',
+          builder: (context, state) => const TrackerScreen(),
         ),
         StatefulShellRoute.indexedStack(
           builder:
@@ -380,7 +390,7 @@ class _PromoterAppState extends State<PromoterApp> {
   Widget build(BuildContext context) => BlocProvider.value(
     value: _authCubit,
     child: MaterialApp.router(
-      title: 'UDI Adv',
+      title: 'UDI Employer',
       scaffoldMessengerKey: _messenger,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(

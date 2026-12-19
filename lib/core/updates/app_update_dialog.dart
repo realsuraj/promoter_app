@@ -97,7 +97,7 @@ class _AppUpdateDialogState extends State<AppUpdateDialog> {
         if (mounted) {
           setState(() {
             _status =
-                'Allow installs from Promoter UDI in Android settings. '
+                'Allow installs from this app in Android settings. '
                 'Return here to continue.';
           });
         }

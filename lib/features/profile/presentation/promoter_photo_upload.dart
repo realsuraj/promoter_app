@@ -30,6 +30,7 @@ Future<RecoveredPhoto?> recoverPromoterPhoto(
   final queue = await OfflineSalesQueue.open();
   final pending = await queue.readSnapshot(owner, _pickerState);
   if (pending is! Map ||
+      pending['issue'] == true ||
       pending['camera'] is! bool ||
       pending['profile'] is! bool ||
       pending['punchId'] != punchId)
@@ -54,13 +55,26 @@ class PromoterPhotoUpload extends StatefulWidget {
     required this.owner,
     required this.profile,
     this.recovered,
-    this.punchId,
-  });
+    this.issue = false,
+  }) : punchId = null,
+       openCamera = false;
+
+  const PromoterPhotoUpload.attendance({
+    super.key,
+    required this.owner,
+    required String punchId,
+    this.recovered,
+    this.openCamera = false,
+  }) : punchId = punchId,
+       profile = false,
+       issue = false;
 
   final String owner;
   final bool profile;
   final RecoveredPhoto? recovered;
   final String? punchId;
+  final bool issue;
+  final bool openCamera;
 
   @override
   State<PromoterPhotoUpload> createState() => _PromoterPhotoUploadState();
@@ -74,7 +88,10 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
   DateTime? _capturedAt;
   String? _message;
   bool _busy = false;
-  bool get _workPhoto => !widget.profile && widget.punchId == null;
+  bool get _punch => widget.punchId != null;
+  bool get _workPhoto => !widget.profile && !_punch && !widget.issue;
+  final _shots =
+      <({Uint8List bytes, String id, DateTime time, Position gps})>[];
 
   @override
   void initState() {
@@ -82,6 +99,10 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
     final recovered = widget.recovered;
     if (recovered != null) {
       _prepareImage(recovered.file, recovered.source, recovered: true);
+    } else if (widget.openCamera) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_busy) _pick(ImageSource.camera);
+      });
     }
   }
 
@@ -101,6 +122,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       await queue.saveSnapshot(widget.owner, _pickerState, {
         'camera': source == ImageSource.camera,
         'profile': widget.profile,
+        'issue': widget.issue,
         if (widget.punchId != null) 'punchId': widget.punchId,
       });
       XFile? photo;
@@ -122,7 +144,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       if (photo != null && mounted) await _prepareImage(photo, source);
     } catch (_) {
       if (mounted)
-        setState(() => _message = 'Could not open the camera or gallery.');
+        setState(() => _message = 'Could not open the selected photo source.');
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -146,18 +168,43 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
         if (mounted) setState(() => _message = 'Choose a photo under 10 MB.');
         return;
       }
+      if (_punch && source != ImageSource.camera)
+        throw StateError('Take a new camera photo.');
+      final gps = _punch ? await _workLocation() : null;
+      if (gps != null &&
+          (gps.timestamp.difference(capturedAt!).abs() >
+                  const Duration(seconds: 90) ||
+              gps.timestamp.difference(DateTime.now()).abs() >
+                  const Duration(seconds: 60))) {
+        throw StateError('GPS was not current. Please take another photo.');
+      }
       final jpeg = await compute(_normalizePhoto, await file.readAsBytes());
       if (!mounted) return;
       setState(() {
+        if (gps != null) {
+          _shots.add((
+            bytes: jpeg,
+            id: const Uuid().v4(),
+            time: capturedAt!,
+            gps: gps,
+          ));
+          return;
+        }
         _photo = jpeg;
         _uploadId = const Uuid().v4();
         _source = source;
         _capturedAt = capturedAt;
       });
+    } on StateError catch (error) {
+      if (mounted) setState(() => _message = error.message);
     } catch (_) {
       if (mounted)
         setState(
-          () => _message = 'Choose a supported image, such as JPEG or PNG.',
+          () =>
+              _message =
+                  _punch
+                      ? 'Could not capture a photo with GPS. Check location and try again.'
+                      : 'Choose a supported image, such as JPEG or PNG.',
         );
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -165,8 +212,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
   }
 
   Future<Position> _workLocation() async {
+    final photoType = _punch ? 'an attendance photo' : 'a work photo';
     if (!await Geolocator.isLocationServiceEnabled()) {
-      throw StateError('Turn on location to upload a work photo.');
+      throw StateError('Turn on location to upload $photoType.');
     }
     var permission = await Geolocator.checkPermission();
     if (permission == LocationPermission.denied)
@@ -174,7 +222,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
     if (permission != LocationPermission.whileInUse &&
         permission != LocationPermission.always) {
       throw StateError(
-        'Allow location in your phone settings to upload a work photo.',
+        'Allow location in your phone settings to upload $photoType.',
       );
     }
     final position = await Geolocator.getCurrentPosition(
@@ -190,7 +238,11 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
 
   Future<void> _upload() async {
     final jpeg = _photo;
-    if (_busy || jpeg == null) return;
+    if (_busy || (_punch ? _shots.isEmpty : jpeg == null)) return;
+    if (widget.issue && _note.text.trim().isEmpty) {
+      setState(() => _message = 'Describe the issue before sending.');
+      return;
+    }
     final api = context.read<ApiClient>();
     final tokens = context.read<TokenStore>();
     setState(() {
@@ -198,14 +250,45 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       _message = null;
     });
     try {
+      if (_punch) {
+        while (_shots.isNotEmpty) {
+          final shot = _shots.first;
+          if (await tokens.userId() != widget.owner ||
+              await tokens.punchedPresenceId() != widget.punchId ||
+              !mounted)
+            return;
+          if (DateTime.now().difference(shot.gps.timestamp) >
+              const Duration(minutes: 5)) {
+            throw StateError(
+              'The first photo is more than five minutes old. Remove it and take a fresh photo.',
+            );
+          }
+          final url = await api.uploadPromoterPhoto(shot.bytes, {
+            'uploadId': shot.id,
+            'punchId': widget.punchId,
+            'kind': 'PUNCH_IN',
+            'source': 'CAMERA',
+            'capturedAt': shot.time.toUtc().toIso8601String(),
+            'latitude': shot.gps.latitude,
+            'longitude': shot.gps.longitude,
+            'accuracyMeters': shot.gps.accuracy,
+            'locationAt': shot.gps.timestamp.toUtc().toIso8601String(),
+          });
+          if (!mounted) return;
+          setState(() => _shots.removeAt(0));
+          if (_shots.isEmpty) {
+            Navigator.of(context).pop(url);
+            return;
+          }
+        }
+        return;
+      }
       final position = _workPhoto ? await _workLocation() : null;
       if (!mounted || await tokens.userId() != widget.owner || !mounted) return;
-      final url = await api.uploadPromoterPhoto(jpeg, {
-        'uploadId': widget.punchId ?? _uploadId,
-        'kind':
-            widget.punchId != null
-                ? 'PUNCH_IN'
-                : (widget.profile ? 'PROFILE' : 'WORK'),
+      final url = await api.uploadPromoterPhoto(jpeg!, {
+        'uploadId': _uploadId,
+        'kind': widget.issue ? 'ISSUE' : (widget.profile ? 'PROFILE' : 'WORK'),
+        if (widget.issue) 'note': _note.text.trim(),
         'source': _source == ImageSource.camera ? 'CAMERA' : 'GALLERY',
         if (_capturedAt != null)
           'capturedAt': _capturedAt!.toUtc().toIso8601String(),
@@ -253,7 +336,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
         appBar: AppBar(
           title: Text(
             widget.punchId != null
-                ? 'Punch-in photo'
+                ? 'Attendance photos'
+                : widget.issue
+                ? 'Report an issue'
                 : (widget.profile ? 'Profile photo' : 'Upload work photo'),
           ),
         ),
@@ -261,7 +346,36 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
           padding: const EdgeInsets.all(16),
           children: [
             if (widget.punchId != null)
-              const Text('Add a photo for this punch-in, or skip for now.'),
+              const Text(
+                'Take photos of your store or kiosk for this punch-in. Each photo includes its capture time and GPS location.',
+              ),
+            if (widget.issue)
+              const Text(
+                'Take a photo and describe the problem. Your manager can use your registered contact details to follow up.',
+              ),
+            for (final (index, shot) in _shots.indexed)
+              ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: Image.memory(
+                  shot.bytes,
+                  width: 56,
+                  height: 56,
+                  fit: BoxFit.cover,
+                  cacheWidth: 160,
+                ),
+                title: Text('Store photo ${index + 1}'),
+                subtitle: Text(
+                  MaterialLocalizations.of(context).formatTimeOfDay(
+                    TimeOfDay.fromDateTime(shot.time.toLocal()),
+                  ),
+                ),
+                trailing: IconButton(
+                  tooltip: 'Remove photo',
+                  onPressed:
+                      _busy ? null : () => setState(() => _shots.remove(shot)),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
             if (photo != null)
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
@@ -280,27 +394,38 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _pick(ImageSource.camera),
                   icon: const Icon(Icons.photo_camera_outlined),
-                  label: const Text('Camera'),
+                  label: Text(
+                    _punch
+                        ? (_shots.isEmpty
+                            ? 'Take store photo'
+                            : 'Add another photo')
+                        : 'Camera',
+                  ),
                 ),
-                OutlinedButton.icon(
-                  onPressed: _busy ? null : () => _pick(ImageSource.gallery),
-                  icon: const Icon(Icons.photo_library_outlined),
-                  label: const Text('Gallery'),
-                ),
+                if (!_punch && !widget.issue)
+                  OutlinedButton.icon(
+                    onPressed: _busy ? null : () => _pick(ImageSource.gallery),
+                    icon: const Icon(Icons.photo_library_outlined),
+                    label: const Text('Gallery'),
+                  ),
               ],
             ),
-            if (_workPhoto) ...[
+            if (_workPhoto || widget.issue) ...[
               const SizedBox(height: 16),
-              const Text(
-                'Your GPS location is recorded when you upload this work photo.',
-              ),
+              if (_workPhoto)
+                const Text(
+                  'Your GPS location is recorded when you upload this work photo.',
+                ),
               const SizedBox(height: 12),
               TextField(
                 controller: _note,
                 maxLength: 300,
                 maxLines: 2,
                 enabled: !_busy,
-                decoration: const InputDecoration(labelText: 'Note (optional)'),
+                decoration: InputDecoration(
+                  labelText:
+                      widget.issue ? 'Describe the issue' : 'Note (optional)',
+                ),
               ),
             ],
             const SizedBox(height: 12),
@@ -313,13 +438,22 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
                 ),
               ),
             FilledButton(
-              onPressed: _busy || photo == null ? null : _upload,
-              child: const Text('Upload photo'),
+              onPressed:
+                  _busy || (_punch ? _shots.isEmpty : photo == null)
+                      ? null
+                      : _upload,
+              child: Text(
+                widget.issue
+                    ? 'Send report'
+                    : _punch
+                    ? 'Upload ${_shots.length == 1 ? '1 photo' : '${_shots.length} photos'}'
+                    : 'Upload photo',
+              ),
             ),
             if (widget.punchId != null)
               TextButton(
                 onPressed: _busy ? null : () => Navigator.of(context).pop(),
-                child: const Text('Skip'),
+                child: const Text('Add photos later'),
               ),
             if (_busy)
               const Padding(

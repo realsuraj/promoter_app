@@ -29,7 +29,7 @@ class _AuthRepository implements AuthRepository {
   @override
   Future<bool> restoreSession() async => false;
   @override
-  Future<void> signIn(String login, String password) async {}
+  Future<void> signIn(String login, String password, {String? role}) async {}
   @override
   Future<void> signInWithAccessFile(List<int> bytes, String password) async {}
   @override
@@ -128,7 +128,11 @@ Future<void> _prepare(WidgetTester tester, Size size) async {
 Future<void> _captureScreen(WidgetTester tester, String name) async {
   if (!_capture) return;
   await tester.runAsync(() async {
-    for (final image in ['logo_white', 'mountains', 'wafers']) {
+    await precacheImage(
+      const AssetImage('assets/branding/udi_employer_logo.png'),
+      _boundary.currentContext!,
+    );
+    for (final image in ['mountains', 'wafers']) {
       await precacheImage(
         AssetImage('assets/loacker/$image.png'),
         _boundary.currentContext!,
@@ -185,14 +189,18 @@ void main() {
       await tester.pumpWidget(_app(const LoackerSplash()));
       await tester.runAsync(() async {
         final context = tester.element(find.byType(LoackerSplash));
-        for (final image in ['logo_white', 'mountains', 'wafers']) {
+        await precacheImage(
+          const AssetImage('assets/branding/udi_employer_logo.png'),
+          context,
+        );
+        for (final image in ['mountains', 'wafers']) {
           await precacheImage(AssetImage('assets/loacker/$image.png'), context);
         }
       });
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(Card), findsNothing);
       expect(tester.getSize(find.byType(LoackerSplash)), size);
-      final logo = tester.getRect(find.byType(PromoterLogo));
+      final logo = tester.getRect(find.byType(UdiEmployerLogo));
       expect(logo.left, greaterThanOrEqualTo(0));
       expect(logo.right, lessThanOrEqualTo(size.width));
       expect(logo.bottom, lessThanOrEqualTo(size.height));

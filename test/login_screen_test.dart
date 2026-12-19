@@ -20,14 +20,16 @@ class _TokenStore extends TokenStore {
 class _AuthRepository implements AuthRepository {
   String? submittedLogin;
   String? submittedPassword;
+  String? submittedRole;
 
   @override
   bool get requiresPasswordChange => false;
 
   @override
-  Future<void> signIn(String login, String password) async {
+  Future<void> signIn(String login, String password, {String? role}) async {
     submittedLogin = login;
     submittedPassword = password;
+    submittedRole = role;
   }
 
   @override
@@ -156,6 +158,21 @@ void main() {
       findsOneWidget,
     );
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('ASM and Store Manager can select their own login role', (tester) async {
+    final repository = await _openLogin(tester, const Size(390, 844));
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Store Manager').last);
+    await tester.pumpAndSettle();
+    expect(find.text('Store Manager Login'), findsOneWidget);
+    expect(find.text('Offline Access'), findsNothing);
+    await tester.enterText(find.byType(TextField).first, 'store-user');
+    await tester.enterText(find.byType(TextField).last, 'secret-password');
+    await tester.tap(find.widgetWithText(FilledButton, 'Login'));
+    await tester.pumpAndSettle();
+    expect(repository.submittedRole, 'STORE_MANAGER');
   });
 
   testWidgets('password visibility and sign-in still work', (tester) async {

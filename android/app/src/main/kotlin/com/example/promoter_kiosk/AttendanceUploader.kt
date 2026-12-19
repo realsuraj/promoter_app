@@ -9,10 +9,10 @@ import java.net.URI
 
 /** Uploads already saved fixes with a shift-limited, location-only credential. */
 internal class AttendanceUploader {
-    fun upload(settings: JSONObject) {
+    fun upload(settings: JSONObject): Int {
         val token = settings.optString("uploadToken")
         val address = settings.optString("uploadUrl")
-        if (token.isBlank() || address.isBlank()) return
+        if (token.isBlank() || address.isBlank()) return 0
         val uri = URI(address)
         require(uri.scheme in listOf("http", "https") && uri.host != null &&
             uri.userInfo == null && uri.path.endsWith("/promoter/location-events/batch"))
@@ -21,7 +21,7 @@ internal class AttendanceUploader {
         val ids = mutableSetOf<String>()
         SQLiteDatabase.openDatabase(settings.getString("databasePath"), null, SQLiteDatabase.OPEN_READONLY).use { db ->
             db.rawQuery(
-                "SELECT event_id,event_json FROM queued_location_events WHERE owner_id=? AND status='PENDING' ORDER BY captured_at LIMIT 100",
+                "SELECT event_id,event_json FROM queued_location_events WHERE owner_id=? AND status='PENDING' ORDER BY last_error IS NOT NULL, captured_at LIMIT 100",
                 arrayOf(owner)
             ).use { rows ->
                 while (rows.moveToNext()) {
@@ -30,7 +30,7 @@ internal class AttendanceUploader {
                 }
             }
         }
-        if (ids.isEmpty()) return
+        if (ids.isEmpty()) return 0
         val connection = uri.toURL().openConnection() as HttpURLConnection
         val response = try {
             connection.requestMethod = "POST"
@@ -53,7 +53,13 @@ internal class AttendanceUploader {
                     val ack = response.getJSONObject(index)
                     val id = ack.optString("eventId")
                     val status = ack.optString("status")
-                    if (id !in ids || status.isBlank()) continue
+                    if (id !in ids) continue
+                    if (status !in savedStatuses) {
+                        db.update("queued_location_events", ContentValues().apply {
+                            put("last_error", "GPS sample not acknowledged")
+                        }, "event_id=? AND owner_id=? AND status='PENDING'", arrayOf(id, owner))
+                        continue
+                    }
                     db.update("queued_location_events", ContentValues().apply {
                         put("status", "SYNCED")
                         put("server_status", status)
@@ -63,5 +69,11 @@ internal class AttendanceUploader {
                 db.setTransactionSuccessful()
             } finally { db.endTransaction() }
         }
+        return ids.size
+    }
+
+    companion object {
+        private val savedStatuses = setOf("MOCK_LOCATION", "LOCATION_ASSIGNMENT_CHANGED",
+            "LOCATION_UNCONFIGURED", "DEVICE_KIOSK_REPORTED", "OUTSIDE_GEOFENCE", "WITHIN_GEOFENCE")
     }
 }

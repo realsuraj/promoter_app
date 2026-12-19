@@ -63,6 +63,13 @@ class AttendanceUploaderTest {
         AttendanceUploader().upload(settings)
         assertEquals("PENDING",state())
     }
+    @Test fun rejectedOrDuplicateSequenceDoesNotClearQueue() {
+        for (ack in listOf("DUPLICATE_SEQUENCE","REJECTED","")) {
+            response="""[{"eventId":"event","status":"$ack"}]"""
+            AttendanceUploader().upload(settings)
+            assertEquals("PENDING",state())
+        }
+    }
     @Test fun offlineConfigurationDoesNotSendRequests() {
         settings.put("uploadToken","")
         AttendanceUploader().upload(settings)

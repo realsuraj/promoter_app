@@ -18,6 +18,7 @@ class _LoginScreenState extends State<LoginScreen> {
   final _login = TextEditingController();
   final _password = TextEditingController();
   bool _showPassword = false;
+  String _role = 'PROMOTER';
 
   @override
   void dispose() {
@@ -56,6 +57,12 @@ class _LoginScreenState extends State<LoginScreen> {
               child: ColoredBox(
                 color: loackerPaper,
                 child: LoackerLoginLayout(
+                  title:
+                      _role == "ASM"
+                          ? "ASM Login"
+                          : _role == "STORE_MANAGER"
+                          ? "Store Manager Login"
+                          : "Promoter Login",
                   form: _signInForm(
                     auth.isLoading,
                     error,
@@ -81,13 +88,33 @@ class _LoginScreenState extends State<LoginScreen> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
+        DropdownButtonFormField<String>(
+          value: _role,
+          decoration: const InputDecoration(
+            labelText: 'Login as',
+            isDense: true,
+          ),
+          items: const [
+            DropdownMenuItem(value: 'PROMOTER', child: Text('Promoter')),
+            DropdownMenuItem(value: 'ASM', child: Text('ASM')),
+            DropdownMenuItem(
+              value: 'STORE_MANAGER',
+              child: Text('Store Manager'),
+            ),
+          ],
+          onChanged: loading ? null : (role) => setState(() => _role = role!),
+        ),
+        SizedBox(height: compact ? 8 : 14),
         TextField(
           controller: _login,
           enabled: !loading,
           autofillHints: const [AutofillHints.username],
           textInputAction: TextInputAction.next,
           autocorrect: false,
-          decoration: _inputDecoration(hint: 'Employee ID', icon: 'employee'),
+          decoration: _inputDecoration(
+            hint: _role == 'PROMOTER' ? 'Employee ID' : 'Username',
+            icon: 'employee',
+          ),
         ),
         SizedBox(height: compact ? 8 : 14),
         TextField(
@@ -166,32 +193,33 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
         ),
         const SizedBox(height: 8),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Flexible(
-              child: TextButton.icon(
-                style: TextButton.styleFrom(
-                  foregroundColor: loackerRed,
-                  textStyle: const TextStyle(
-                    fontFamily: 'Roboto',
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
+        if (_role == 'PROMOTER')
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Flexible(
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    foregroundColor: loackerRed,
+                    textStyle: const TextStyle(
+                      fontFamily: 'Roboto',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
+                  onPressed:
+                      loading
+                          ? null
+                          : () => showDialog<void>(
+                            context: context,
+                            builder: (_) => const OfflineAccessDialog(),
+                          ),
+                  icon: const KioskIcon('offline', size: 17, color: loackerRed),
+                  label: const Text('Offline Access'),
                 ),
-                onPressed:
-                    loading
-                        ? null
-                        : () => showDialog<void>(
-                          context: context,
-                          builder: (_) => const OfflineAccessDialog(),
-                        ),
-                icon: const KioskIcon('offline', size: 17, color: loackerRed),
-                label: const Text('Offline Access'),
               ),
-            ),
-          ],
-        ),
+            ],
+          ),
       ],
     ),
   );
@@ -227,7 +255,7 @@ class _LoginScreenState extends State<LoginScreen> {
     if (loading) return;
     final login = _login.text.trim();
     if (login.isEmpty || _password.text.isEmpty) return;
-    await context.read<AuthCubit>().login(login, _password.text);
+    await context.read<AuthCubit>().login(login, _password.text, role: _role);
   }
 
   String _message(Object? error) {
