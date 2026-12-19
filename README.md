@@ -1,4 +1,4 @@
-﻿# Promoter Kiosk Flutter App
+# Promoter Kiosk Flutter App
 
 ## Install or update on Android
 
@@ -42,6 +42,19 @@ Flutter bindings initialize before SQLite opens. The database stays open across 
 
 # promoter_app
 
+## Punch photos and issue reports
+
+Use the updated mobile app with backend migration V40. Older builds cannot submit new punch photos without a punch ID and GPS evidence. Existing photos remain linked to the original punch.
+
+- For online accounts, punching in opens the camera from **Attendance photos**. Take store or kiosk photos and use **Add another photo** for each extra image. **Add store photos to attendance** sits below the punch controls and is available during the active punch. Attendance starts independently so camera or network failure cannot cancel a recorded punch.
+- Each image has its own upload ID, capture time, coordinates, GPS time and accuracy. The server requires a GPS fix less than five minutes old and within 90 seconds of the photo. If an upload fails, retry on the same screen. Unsent images are held in memory and must be retaken after leaving the screen or expiry.
+- On Home, **Report an issue** requires a camera photo and description. In the operations workspace, open **Promoter Issues**, view the photo, contact the promoter using the registered number or email, and enter a resolution. The app records the resolving account and time. Contact is manual.
+- Photo uploads and issue reports require an online account and connection. File-based offline accounts continue to export attendance by CSV.
+
+### Device acceptance check
+
+With a test promoter and a one-minute sampling interval, punch in, take two photos, and check that Promoter Presence shows both against one punch. Lock the phone, disconnect for several intervals, reconnect and confirm the original sample times and IDs reach the server once. Check that punch-out stops capture. Submit a test issue, confirm the manager can view and resolve it, and check the Resolved list after refreshing.
+
 ## Android background attendance
 
 Android attendance uses a native location foreground service, independent of the Flutter screen. Punch in starts an ongoing **App is running in background** notification. The service requests a fresh fix immediately during the assigned shift, then at 15-minute boundaries of the assigned shift. Missed intervals are never filled with invented fixes. GPS/network acquisition retries after a timeout; stale fixes are ignored. Each sample is committed directly to the existing SQLite `queued_location_events` table, including `presenceStatus` (`IN` or `OUT` based on the kiosk radius), distance, accuracy, device sequence, and access-file linkage. IN/OUT is a local distance calculation; administrator verification still considers GPS accuracy and mock-location flags.
@@ -54,7 +67,7 @@ Regression checks: `flutter test test/offline_storage_test.dart test/access_file
 
 ## Attendance updates
 
-Shift calculations use the assigned IANA time zone, including overnight shifts and daylight saving changes. Online Android sessions receive a scoped credential for location upload only. The native foreground service uploads saved fixes independently of the Flutter screen and retries pending records every minute while the shift is active. Only acknowledged events are marked synced. Ordinary login and refresh credentials are not copied into the native service configuration.
+Shift calculations use the assigned IANA time zone, including overnight shifts and daylight saving changes. Online Android sessions receive a scoped credential for location upload only. The native foreground service uploads saved fixes independently of the Flutter screen and retries pending records while the punch is active, including after each fresh fix. Only acknowledged events are marked synced. Ordinary login and refresh credentials are not copied into the native service configuration.
 
 Offline access-file sessions save fixes locally and require administrator CSV import. Live admin updates require online sign-in, a reachable API, configured kiosk coordinates, location consent, precise background permission and notifications. Force-stop and manufacturer battery restrictions can interrupt collection, and missing intervals remain visible.
 

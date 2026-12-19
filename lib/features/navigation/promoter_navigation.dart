@@ -13,7 +13,10 @@ import '../inventory/data/inventory_sync.dart';
 import '../profile/presentation/promoter_photo_upload.dart';
 import '../sales/data/offline_sales_queue.dart';
 
-class PunchInNotification extends Notification {}
+class PunchInNotification extends Notification {
+  PunchInNotification({this.addMore = false, this.openCamera = false});
+  final bool addMore, openCamera;
+}
 
 /// Hosts the primary tabs in a stateful shell so each tab keeps its own
 /// navigator and screen state while the user switches between sections.
@@ -84,24 +87,33 @@ class _PromoterNavigationState extends State<PromoterNavigation>
     }
   }
 
-  Future<void> _showPunchPhotoIfNeeded() async {
+  Future<void> _showPunchPhotoIfNeeded({
+    bool addMore = false,
+    bool openCamera = false,
+  }) async {
     if (!mounted || _starting || _photoPromptOpen) return;
     _photoPromptOpen = true;
     final tokens = context.read<TokenStore>();
     try {
+      if (await tokens.isOfflineSession() ||
+          !mounted ||
+          ModalRoute.of(context)?.isCurrent == false)
+        return;
       final owner = await tokens.userId();
       final punchId = await tokens.punchedPresenceId();
       final shiftEnd = await tokens.punchedInShiftEnd();
       if (owner == null ||
           punchId == null ||
-          punchId == _uploadedPunchId ||
+          (!addMore && punchId == _uploadedPunchId) ||
           shiftEnd == null ||
           !DateTime.now().isBefore(shiftEnd)) {
         return;
       }
       final queue = await OfflineSalesQueue.open();
       const completedPhoto = 'uploaded_punch_photo';
-      if (await queue.readSnapshot(owner, completedPhoto) == punchId) return;
+      if (!addMore &&
+          await queue.readSnapshot(owner, completedPhoto) == punchId)
+        return;
       final recovered = await recoverPromoterPhoto(owner, punchId: punchId);
       if (!mounted ||
           WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
@@ -113,11 +125,11 @@ class _PromoterNavigationState extends State<PromoterNavigation>
       final url = await Navigator.of(context, rootNavigator: true).push<String>(
         MaterialPageRoute(
           builder:
-              (_) => PromoterPhotoUpload(
+              (_) => PromoterPhotoUpload.attendance(
                 owner: owner,
-                profile: false,
                 punchId: punchId,
                 recovered: recovered,
+                openCamera: openCamera,
               ),
         ),
       );
@@ -126,7 +138,7 @@ class _PromoterNavigationState extends State<PromoterNavigation>
       await queue.saveSnapshot(owner, completedPhoto, punchId);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Punch-in photo uploaded.')),
+          const SnackBar(content: Text('Store photos added to attendance.')),
         );
       }
     } catch (error) {
@@ -175,8 +187,13 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   Widget build(BuildContext context) {
     final selectedIndex = widget.navigationShell.currentIndex;
     return NotificationListener<PunchInNotification>(
-      onNotification: (_) {
-        unawaited(_showPunchPhotoIfNeeded());
+      onNotification: (event) {
+        unawaited(
+          _showPunchPhotoIfNeeded(
+            addMore: event.addMore,
+            openCamera: event.openCamera,
+          ),
+        );
         return true;
       },
       child: Scaffold(

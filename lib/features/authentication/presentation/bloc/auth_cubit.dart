@@ -53,10 +53,10 @@ class AuthCubit extends Cubit<AuthState> {
     }
   }
 
-  Future<void> login(String login, String password) async {
+  Future<void> login(String login, String password, {String? role}) async {
     emit(const AuthState(status: AuthStatus.loading));
     try {
-      await _signIn(login, password);
+      await _signIn(login, password, role: role);
       emit(
         AuthState(
           status: AuthStatus.authenticated,

@@ -301,7 +301,7 @@ class AttendanceLocationService : Service(), LocationListener {
                 (nextBoundary(settings, location.time) - System.currentTimeMillis()).coerceAtLeast(0)
             finishFix()
             updateStatus("SAVED")
-            uploadPending()
+            uploadPending(freshFix = true)
         } catch (error: Exception) {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
@@ -323,19 +323,22 @@ class AttendanceLocationService : Service(), LocationListener {
             else -> 15 * 60_000L
         }
 
-    private fun uploadPending() {
+    private fun uploadPending(freshFix: Boolean = false) {
         val settings = config ?: return
         if (settings.optString("uploadToken").isBlank() || settings.optString("uploadUrl").isBlank() ||
-            SystemClock.elapsedRealtime() < nextUploadElapsed || !uploading.compareAndSet(false, true)) return
+            (!freshFix && SystemClock.elapsedRealtime() < nextUploadElapsed) || !uploading.compareAndSet(false, true)) return
         val snapshot = JSONObject(settings.toString())
         uploadWorker.execute {
+            var delay = 15_000L
             try {
-                AttendanceUploader().upload(snapshot)
+                val count = AttendanceUploader().upload(snapshot)
+                // A fix acquired during an empty check must not wait a full minute.
+                if (count in 1..99) delay = 30_000L
             } catch (error: Exception) {
                 // Acknowledged rows alone are marked synced. Offline fixes stay queued.
                 Log.w("AttendanceTracking", "Location upload deferred; saved samples will retry.")
             } finally {
-                nextUploadElapsed = SystemClock.elapsedRealtime() + 60_000L
+                nextUploadElapsed = SystemClock.elapsedRealtime() + delay
                 uploading.set(false)
             }
         }
@@ -432,7 +435,7 @@ class AttendanceLocationService : Service(), LocationListener {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_attendance_location)
-            .setContentTitle("Promoter UDI · Attendance tracking")
+            .setContentTitle("UDI Employer · Attendance tracking")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)
@@ -451,7 +454,7 @@ class AttendanceLocationService : Service(), LocationListener {
     override fun onDestroy() {
         handler.removeCallbacksAndMessages(null)
         finishFix()
-        uploadWorker.shutdownNow()
+        uploadWorker.shutdown()
         state.close()
         wakeLock?.let { if (it.isHeld) it.release() }
         stopForeground(STOP_FOREGROUND_REMOVE)

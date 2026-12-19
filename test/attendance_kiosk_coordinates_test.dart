@@ -54,6 +54,12 @@ class _Location extends GeolocatorPlatform {
 class _Api extends ApiClient {
   _Api(TokenStore tokens) : super(tokens);
 
+  List<Map<String, dynamic>> replies = [];
+  @override
+  Future<List<Map<String, dynamic>>> uploadLocationEvents(
+    List<Map<String, Object?>> events,
+  ) async => replies;
+
   late PromoterProfile profile;
   late AttendanceSnapshot attendanceToday;
   String? requestedLocation;
@@ -123,6 +129,47 @@ void main() {
   });
 
   tearDown(() => queue.close());
+
+  test(
+    'only acknowledged GPS events leave the queue and sequence conflicts can retry',
+    () async {
+      tokens.offline = false;
+      const owner = 'online-account';
+      await queue.saveSnapshot(owner, 'saved_punch_times_sync_v1', true);
+      for (final id in ['one', 'two', 'three']) {
+        await queue.enqueueLocationEvent(
+          ownerId: owner,
+          event: {
+            'eventId': id,
+            'deviceId': 'phone',
+            'sequence': await queue.nextLocationSequence('phone'),
+            'capturedAt': DateTime.now().toUtc().toIso8601String(),
+          },
+        );
+      }
+      await queue.markLocationEventsProcessed({'two': 'DUPLICATE_SEQUENCE'});
+      api.replies = [
+        {'eventId': 'one', 'status': 'WITHIN_GEOFENCE'},
+        {'eventId': 'two', 'error': 'DUPLICATE_SEQUENCE'},
+        {'eventId': 'three', 'status': 'REJECTED'},
+      ];
+      await service.retryPendingUploads();
+      final pending = await queue.pendingLocationEvents(owner);
+      expect(pending.map((e) => e.eventId), unorderedEquals(['two', 'three']));
+      expect(
+        pending.firstWhere((e) => e.eventId == 'two').event['sequence'],
+        4,
+      );
+      api.replies = [
+        {'eventId': 'two', 'status': 'OUTSIDE_GEOFENCE'},
+      ];
+      await service.retryPendingUploads();
+      expect(
+        (await queue.pendingLocationEvents(owner)).single.eventId,
+        'three',
+      );
+    },
+  );
 
   test(
     'online punch-in checks for a punch already synced from another device',

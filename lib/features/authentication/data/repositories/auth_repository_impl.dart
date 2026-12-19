@@ -86,8 +86,8 @@ class AuthRepositoryImpl implements AuthRepository {
   }
 
   @override
-  Future<void> signIn(String login, String password) async {
-    final next = await api.login(login, password);
+  Future<void> signIn(String login, String password, {String? role}) async {
+    final next = await api.login(login, password, role: role);
     await tokens.save(
       access: next.accessToken,
       refresh: next.refreshToken,
@@ -95,7 +95,8 @@ class AuthRepositoryImpl implements AuthRepository {
     );
     await tokens.setLastLoginName(login);
     _requiresPasswordChange = await tokens.passwordChangeRequired();
-    if (!_requiresPasswordChange) await _cacheOnlineProfile();
+    if (!_requiresPasswordChange && await tokens.role() == 'PROMOTER')
+      await _cacheOnlineProfile();
   }
 
   Future<void> _cacheOnlineProfile() async {
@@ -122,12 +123,12 @@ class AuthRepositoryImpl implements AuthRepository {
       expiresAt: next.accessExpiresAt,
     );
     _requiresPasswordChange = false;
-    await _cacheOnlineProfile();
+    if (await tokens.role() == 'PROMOTER') await _cacheOnlineProfile();
   }
 
   @override
   Future<void> signOut() async {
-    await attendance.punchOut();
+    if (await tokens.role() == 'PROMOTER') await attendance.punchOut();
     final refresh = await tokens.refreshToken();
     if (!await tokens.isOfflineSession() && refresh != null) {
       try {

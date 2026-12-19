@@ -101,6 +101,21 @@ class TokenStore {
     return authenticatedUserId();
   }
 
+  Future<String> role() async {
+    if (await isOfflineSession()) return 'PROMOTER';
+    final token = await accessToken();
+    try {
+      final payload = jsonDecode(
+        utf8.decode(
+          base64Url.decode(base64Url.normalize(token!.split('.')[1])),
+        ),
+      );
+      return payload['role'] as String? ?? 'PROMOTER';
+    } catch (_) {
+      return 'PROMOTER';
+    }
+  }
+
   Future<String?> authenticatedUserId() async =>
       userIdFromAccessToken(await accessToken());
 

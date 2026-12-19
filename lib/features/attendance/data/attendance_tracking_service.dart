@@ -168,7 +168,7 @@ class AttendanceTrackingService {
 
   Future<void> resumeIfPunchedIn() async {
     _nativeConfiguration = null;
-    await retryPendingUploads();
+    unawaited(retryPendingUploads().catchError((Object _) {}));
     final punchedAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
     final now = DateTime.now().toUtc();
@@ -384,6 +384,9 @@ class AttendanceTrackingService {
       punchedAt.add(const Duration(hours: 24)),
       presenceId: presenceId,
     );
+    // Keep the scoped credential from the punch check if connectivity drops
+    // between the first fix and the profile refresh.
+    _uploadToken = assigned.locationUploadToken;
     await start();
   }
 
@@ -437,11 +440,8 @@ class AttendanceTrackingService {
         assigned = PromoterProfile.fromJson(cached);
       } else {
         unawaited(_syncPunches(ownerId));
-        try {
-          await _syncPending(ownerId);
-        } on DioException {
-          // Retry the durable queue on the next authorization refresh.
-        }
+        // Network backlogs must not block the start of sampling.
+        unawaited(_syncPending(ownerId).catchError((Object _) {}));
         // The server schedule is the source of truth for online tracking.
         PromoterProfile fetched;
         try {
@@ -523,7 +523,11 @@ class AttendanceTrackingService {
         };
         if (_authorizationTimer == null || generation != _generation) return;
         final encoded = jsonEncode(configuration);
-        if (encoded != _nativeConfiguration) {
+        final stopped =
+            encoded == _nativeConfiguration &&
+            await androidTrackingStatus() == 'STOPPED';
+        if (_authorizationTimer == null || generation != _generation) return;
+        if (encoded != _nativeConfiguration || stopped) {
           await _android.invokeMethod<void>('start', configuration);
           _nativeConfiguration = encoded;
         }
@@ -670,24 +674,65 @@ class AttendanceTrackingService {
     };
   }
 
+  final _sending = <String>{};
+  final _checkedOwners = <String>{};
   Future<void> _syncPending(String ownerId) async {
+    if (!_sending.add(ownerId)) return;
+    try {
+      if (!_checkedOwners.contains(ownerId)) {
+        await (await _queue).recoverUnconfirmedLocations(ownerId);
+        _checkedOwners.add(ownerId);
+      }
+      for (var page = 0; page < 10; page++) {
+        if (await _tokens.userId() != ownerId || !await _sendBatch(ownerId))
+          break;
+      }
+    } finally {
+      _sending.remove(ownerId);
+    }
+  }
+
+  Future<bool> _sendBatch(String ownerId) async {
     final queue = await _queue;
     final pending = await queue.pendingLocationEvents(ownerId);
-    if (pending.isEmpty) return;
+    if (pending.isEmpty) return false;
     final batch = pending.take(100).toList(growable: false);
     try {
       final results = await _api.uploadLocationEvents(
         batch.map((item) => item.event).toList(growable: false),
       );
+      final byId = {for (final row in batch) row.eventId: row};
       final statuses = <String, String>{};
+      const saved = {
+        'MOCK_LOCATION',
+        'LOCATION_ASSIGNMENT_CHANGED',
+        'LOCATION_UNCONFIGURED',
+        'DEVICE_KIOSK_REPORTED',
+        'OUTSIDE_GEOFENCE',
+        'WITHIN_GEOFENCE',
+      };
       for (final item in results) {
         final id = item['eventId'];
         final status = item['status'];
-        if (id is String && status is String) statuses[id] = status;
+        if (id is! String || !byId.containsKey(id)) continue;
+        if (status is String && saved.contains(status)) {
+          statuses[id] = status;
+        } else if (item['error'] == 'DUPLICATE_SEQUENCE' ||
+            status == 'DUPLICATE_SEQUENCE') {
+          await queue.retryLocationSequence(ownerId, byId[id]!);
+        }
       }
       if (statuses.isNotEmpty) {
         await queue.markLocationEventsProcessed(statuses);
       }
+      final missing =
+          byId.keys.where((id) => !statuses.containsKey(id)).toList();
+      if (missing.isNotEmpty)
+        await queue.recordLocationSyncFailure(
+          missing,
+          'GPS sample not acknowledged.',
+        );
+      return batch.length == 100 && statuses.isNotEmpty;
     } on DioException catch (error) {
       await queue.recordLocationSyncFailure(
         batch.map((item) => item.eventId).toList(),

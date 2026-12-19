@@ -746,7 +746,7 @@ class OfflineSalesQueue {
       'queued_location_events',
       where: 'owner_id = ? AND status = ?',
       whereArgs: [ownerId, 'PENDING'],
-      orderBy: 'captured_at',
+      orderBy: 'last_error IS NOT NULL, attempt_count, captured_at',
       limit: limit,
     );
     return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
@@ -801,6 +801,36 @@ class OfflineSalesQueue {
     ];
   }
 
+  // Earlier builds treated a sequence collision as proof of delivery. Recheck
+  // only the signed-in owner's affected IDs. The server deduplicates by event ID.
+  Future<void> recoverUnconfirmedLocations(String owner) async {
+    await _database.rawUpdate(
+      """
+      UPDATE queued_location_events SET status='PENDING',server_status=NULL,last_error=NULL
+      WHERE owner_id=? AND status='SYNCED' AND server_status='DUPLICATE_SEQUENCE'
+    """,
+      [owner],
+    );
+  }
+
+  Future<void> retryLocationSequence(
+    String owner,
+    QueuedLocationEvent item,
+  ) async {
+    final device = item.event['deviceId'];
+    if (device is! String) return;
+    final sequence = await nextLocationSequence(device);
+    await _database.update(
+      'queued_location_events',
+      {
+        'event_json': jsonEncode({...item.event, 'sequence': sequence}),
+        'last_error': null,
+      },
+      where: "owner_id=? AND event_id=? AND status='PENDING'",
+      whereArgs: [owner, item.eventId],
+    );
+  }
+
   Future<void> markLocationEventsProcessed(
     Map<String, String> statusById,
   ) async {
@@ -808,7 +838,11 @@ class OfflineSalesQueue {
       for (final entry in statusById.entries) {
         await transaction.update(
           'queued_location_events',
-          {'status': 'SYNCED', 'server_status': entry.value},
+          {
+            'status': 'SYNCED',
+            'server_status': entry.value,
+            'last_error': null,
+          },
           where: 'event_id = ?',
           whereArgs: [entry.key],
         );

@@ -40,7 +40,7 @@ class _PhotoApi extends ApiClient {
 }
 
 void main() {
-  testWidgets('a punch-in photo offers camera, gallery, and skip', (
+  testWidgets('attendance photos use the camera without an issue report', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -53,9 +53,8 @@ void main() {
                       () => Navigator.of(context).push<String>(
                         MaterialPageRoute(
                           builder:
-                              (_) => const PromoterPhotoUpload(
+                              (_) => const PromoterPhotoUpload.attendance(
                                 owner: 'promoter',
-                                profile: false,
                                 punchId: 'punch',
                               ),
                         ),
@@ -68,17 +67,37 @@ void main() {
     );
     await tester.tap(find.text('Open punch photo'));
     await tester.pumpAndSettle();
-    expect(find.text('Punch-in photo'), findsOneWidget);
-    expect(find.text('Camera'), findsOneWidget);
-    expect(find.text('Gallery'), findsOneWidget);
+    expect(find.text('Attendance photos'), findsOneWidget);
+    expect(find.text('Take store photo'), findsOneWidget);
+    expect(find.text('Gallery'), findsNothing);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('Send report'), findsNothing);
+    expect(find.textContaining('GPS location'), findsOneWidget);
     expect(
       tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
       isNull,
     );
 
-    await tester.tap(find.text('Skip'));
+    await tester.tap(find.text('Add photos later'));
     await tester.pumpAndSettle();
     expect(find.text('Open punch photo'), findsOneWidget);
+  });
+
+  testWidgets('issue report uses only the camera and requires a description', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: PromoterPhotoUpload(owner: 'owner', profile: false, issue: true),
+      ),
+    );
+    expect(find.text('Camera'), findsOneWidget);
+    expect(find.text('Gallery'), findsNothing);
+    expect(find.text('Describe the issue'), findsOneWidget);
+    expect(
+      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
+      isNull,
+    );
   });
 
   testWidgets('lists uploads, loads another page and opens the full photo', (

@@ -1,4 +1,5 @@
 import 'dart:typed_data';
+import 'dart:convert';
 
 import 'package:dio/dio.dart';
 
@@ -107,12 +108,54 @@ class ApiClient {
   final Dio _publicDio;
   Future<AuthTokens>? _refreshing;
 
-  Future<AuthTokens> login(String login, String password) async {
+  Future<AuthTokens> login(
+    String login,
+    String password, {
+    String? role,
+  }) async {
     final response = await _publicDio.post<Map<String, dynamic>>(
       '/auth/login',
-      data: {'login': login, 'password': password},
+      data: {
+        'login': login,
+        'password': password,
+        if (role != null) 'role': role,
+      },
     );
     return AuthTokens.fromJson(response.data!);
+  }
+
+  Future<Map<String, dynamic>> tracker(String tracker, int year) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/admin/trackers/$tracker',
+      queryParameters: {'year': year},
+    );
+    return response.data!;
+  }
+
+  Future<void> saveTracker(
+    String tracker,
+    Map<String, dynamic> activity,
+    Uint8List? photo,
+  ) async {
+    await _dio.post(
+      '/admin/trackers/$tracker',
+      data: FormData.fromMap({
+        'activity': MultipartFile.fromString(
+          jsonEncode(activity),
+          contentType: DioMediaType('application', 'json'),
+        ),
+        if (photo != null)
+          'photo': MultipartFile.fromBytes(photo, filename: 'display.jpg'),
+      }),
+    );
+  }
+
+  Future<Uint8List> trackerPhoto(String tracker, int serial) async {
+    final response = await _dio.get<List<int>>(
+      '/admin/trackers/$tracker/$serial/photo',
+      options: Options(responseType: ResponseType.bytes),
+    );
+    return Uint8List.fromList(response.data!);
   }
 
   Future<AuthTokens> refresh(String token) async {

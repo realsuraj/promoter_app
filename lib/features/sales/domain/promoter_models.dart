@@ -151,7 +151,8 @@ class PromoterPhoto {
 
   String get label => switch (kind) {
     'PROFILE' => 'Profile photo',
-    'PUNCH_IN' => 'Punch-in photo',
+    'ISSUE' => 'Issue report',
+    'PUNCH_IN' => 'Attendance photo',
     _ => 'Work photo',
   };
 }
