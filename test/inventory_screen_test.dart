@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -286,6 +287,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
     await tester.pumpAndSettle();
+    expect(find.text('Entry inventory'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image && widget.semanticLabel == 'Cardboard carton',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.text('Leave a field blank to keep its current count.'),
+      findsNothing,
+    );
     expect(find.text('Cartons'), findsOneWidget);
     expect(find.text('Pcs'), findsOneWidget);
     expect(find.text('Kiosk minis'), findsNothing);
@@ -332,7 +345,19 @@ void main() {
   testWidgets('restricted days show the balance and disable entry', (
     tester,
   ) async {
+    final kioskBanner = await tester.runAsync(
+      () => rootBundle.load('assets/illustrations/inventory_kiosk_v2.png'),
+    );
+    expect(kioskBanner?.lengthInBytes, greaterThan(0));
     await _openInventory(tester, false);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.semanticLabel == 'Mall kiosk with bins of wrapped snacks',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Kiosk minis: 8'), findsOneWidget);
     expect(
       find.text('Promoter counts can be saved on Mondays (IST).'),
@@ -342,6 +367,14 @@ void main() {
     expect(tester.widget<TextButton>(kioskButton).onPressed, isNull);
     await tester.tap(find.text('Back office'));
     await tester.pumpAndSettle();
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.semanticLabel == 'Mall stockroom with cartons on shelves',
+      ),
+      findsOneWidget,
+    );
     final button = find.widgetWithText(OutlinedButton, 'Edit').first;
     expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
   });

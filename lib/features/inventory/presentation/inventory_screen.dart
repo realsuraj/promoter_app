@@ -62,8 +62,9 @@ class _InventoryScreenState extends State<InventoryScreen> {
   Future<void> _edit(
     InventorySnapshot inventory,
     InventoryProduct product,
-    Set<InventoryBalance> balances,
-  ) async {
+    Set<InventoryBalance> balances, {
+    String? imageUrl,
+  }) async {
     final owner = await context.read<TokenStore>().userId();
     if (!mounted || owner == null) return;
 
@@ -73,7 +74,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
       builder:
           (_) => _CountDialog(
             product: product,
-            location: inventory.locationName,
+            imageUrl: imageUrl,
             balances: balances,
             onSave:
                 (counts) => _sync.stageCounts(owner, inventory, [
@@ -211,7 +212,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             ),
                   ),
                 ),
-              if (productId == null)
+              if (productId == null) ...[
                 SegmentedButton<bool>(
                   segments: const [
                     ButtonSegment(value: false, label: Text('Kiosk')),
@@ -221,6 +222,25 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   onSelectionChanged:
                       (values) => setState(() => _backOffice = values.single),
                 ),
+                const SizedBox(height: 12),
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(14),
+                  child: Image.asset(
+                    _backOffice
+                        ? 'assets/illustrations/inventory_back_office.png'
+                        : 'assets/illustrations/inventory_kiosk_v2.png',
+                    width: double.infinity,
+                    height: 110,
+                    fit: BoxFit.cover,
+                    cacheWidth: 1080,
+                    semanticLabel:
+                        _backOffice
+                            ? 'Mall stockroom with cartons on shelves'
+                            : 'Mall kiosk with bins of wrapped snacks',
+                    errorBuilder: (_, _, _) => const SizedBox(height: 110),
+                  ),
+                ),
+              ],
               const SizedBox(height: 12),
               if (orderedProducts.isEmpty)
                 LoackerCard(
@@ -303,7 +323,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                       !pending.contains(InventoryBalance.kiosk)
                                   ? () => _edit(inventory, product, {
                                     InventoryBalance.kiosk,
-                                  })
+                                  }, imageUrl: imageUrl)
                                   : null,
                           icon: const Icon(Icons.edit_outlined, size: 16),
                           label: const Text('Edit'),
@@ -329,6 +349,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   inventory,
                                   product,
                                   backOfficeBalances,
+                                  imageUrl: imageUrl,
                                 )
                                 : null,
                         icon: const Icon(Icons.edit_outlined, size: 16),
@@ -349,13 +370,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
 class _CountDialog extends StatefulWidget {
   const _CountDialog({
     required this.product,
-    required this.location,
+    this.imageUrl,
     required this.balances,
     required this.onSave,
   });
 
   final InventoryProduct product;
-  final String location;
+  final String? imageUrl;
   final Set<InventoryBalance> balances;
   final Future<void> Function(Map<InventoryBalance, int>) onSave;
 
@@ -415,15 +436,12 @@ class _CountDialogState extends State<_CountDialog> {
     return PopScope(
       canPop: !_saving,
       child: AlertDialog(
-        title: Text(widget.product.name),
+        title: const Text('Entry inventory'),
         scrollable: true,
         content: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text(widget.location),
-            if (widget.balances.length > 1)
-              const Text('Leave a field blank to keep its current count.'),
             for (final balance in widget.balances)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -434,8 +452,31 @@ class _CountDialogState extends State<_CountDialog> {
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: _label(balance),
-                    helperText:
-                        'Current count: ${widget.product.count(balance)}',
+                    prefixIcon:
+                        balance == InventoryBalance.boxes
+                            ? Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: Image.asset(
+                                'assets/illustrations/inventory_carton.png',
+                                width: 30,
+                                height: 32,
+                                fit: BoxFit.contain,
+                                cacheWidth: 96,
+                                semanticLabel: 'Cardboard carton',
+                                errorBuilder:
+                                    (_, _, _) =>
+                                        const Icon(Icons.inventory_2_outlined),
+                              ),
+                            )
+                            : Padding(
+                              padding: const EdgeInsets.all(8),
+                              child: LoackerProductImage(
+                                imageUrl: widget.imageUrl,
+                                size: 30,
+                                fit: BoxFit.contain,
+                              ),
+                            ),
+                    helperText: 'Current: ${widget.product.count(balance)}',
                     errorText:
                         (_inputs[balance]?.isNotEmpty ?? false) &&
                                 !counts.containsKey(balance)
