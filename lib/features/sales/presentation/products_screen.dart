@@ -241,8 +241,8 @@ class _ProductCard extends StatelessWidget {
                   if (current != null && current.hasBackOfficeStock)
                     Text(
                       '${online ? 'Back office' : 'Saved back office'}: '
-                      '${current.unitsPerBox == null ? '' : '${current.boxes} sealed boxes · '}'
-                      '${current.looseUnits} loose ${current.unit}',
+                      '${current.unitsPerBox == null ? '' : '${current.boxes} cartons · '}'
+                      '${current.looseUnits} pcs',
                       style: const TextStyle(fontSize: 12),
                     ),
                 ],

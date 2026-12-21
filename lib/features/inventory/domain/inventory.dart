@@ -1,7 +1,7 @@
 enum InventoryBalance {
   kiosk('KIOSK', 'Kiosk units'),
-  boxes('BOXES', 'Sealed boxes'),
-  loose('LOOSE_UNITS', 'Loose units');
+  boxes('BOXES', 'Cartons'),
+  loose('PCS', 'Pcs');
 
   const InventoryBalance(this.apiValue, this.label);
   final String apiValue;
@@ -17,7 +17,7 @@ class InventoryProduct {
       unitsPerBox = json['unitsPerBox'] as int?,
       kioskStock = json['kioskStock'] as int,
       boxes = json['boxes'] as int,
-      looseUnits = json['looseUnits'] as int;
+      looseUnits = (json['pcs'] ?? json['looseUnits']) as int;
 
   final String id;
   final String name;
@@ -45,7 +45,7 @@ class InventoryProduct {
     'unitsPerBox': unitsPerBox,
     'kioskStock': kioskStock,
     'boxes': boxes,
-    'looseUnits': looseUnits,
+    'pcs': looseUnits,
   };
 }
 

@@ -243,7 +243,7 @@ void main() {
       await tester.tap(find.text('Products'));
       await tester.pumpAndSettle();
       expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
-      expect(find.textContaining('20 loose minis'), findsOneWidget);
+      expect(find.textContaining('20 pcs'), findsOneWidget);
       expect(
         tester.getTopLeft(find.text('Cocoa & Milk')).dy,
         lessThan(tester.getTopLeft(find.text('Assorted pack')).dy),
@@ -262,10 +262,10 @@ void main() {
       await tester.tap(find.text('Save count'));
       await tester.pumpAndSettle();
       expect(api.saves, 1);
-      expect(find.text('Loose units: 14'), findsOneWidget);
+      expect(find.text('Pcs: 14'), findsOneWidget);
       await tester.tap(find.byTooltip('Back to products'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('14 loose minis'), findsOneWidget);
+      expect(find.textContaining('14 pcs'), findsOneWidget);
     },
   );
 
@@ -276,8 +276,8 @@ void main() {
     expect(find.text('Cocoa & Milk'), findsOneWidget);
     expect(find.text('Cremkakao'), findsNothing);
     expect(find.text('Kiosk minis: 8'), findsOneWidget);
-    expect(find.text('Sealed boxes: 2'), findsOneWidget);
-    expect(find.text('Loose units: 20'), findsOneWidget);
+    expect(find.text('Cartons: 2'), findsOneWidget);
+    expect(find.text('Pcs: 20'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Edit'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey(InventoryBalance.kiosk)), findsOneWidget);
@@ -286,8 +286,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
     await tester.pumpAndSettle();
-    expect(find.text('Sealed boxes'), findsOneWidget);
-    expect(find.text('Loose units'), findsOneWidget);
+    expect(find.text('Cartons'), findsOneWidget);
+    expect(find.text('Pcs'), findsOneWidget);
     expect(find.text('Kiosk minis'), findsNothing);
   });
 
@@ -325,8 +325,8 @@ void main() {
     await tester.tap(find.text('Save count of 0'));
     await tester.pumpAndSettle();
     expect(api.saves, 1);
-    expect(find.text('Loose units: 0'), findsOneWidget);
-    expect(find.text('Sealed boxes: 2'), findsOneWidget);
+    expect(find.text('Pcs: 0'), findsOneWidget);
+    expect(find.text('Cartons: 2'), findsOneWidget);
   });
 
   testWidgets('restricted days show the balance and disable entry', (

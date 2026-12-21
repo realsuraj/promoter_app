@@ -316,10 +316,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       const Text('Back office'),
                     ],
                     if (product.unitsPerBox case final int size) ...[
-                      Text('Sealed boxes: ${product.boxes}'),
-                      Text('$size ${product.unit} per sealed box'),
+                      Text('Cartons: ${product.boxes}'),
+                      Text('$size ${product.unit} per carton'),
                     ],
-                    Text('Loose units: ${product.looseUnits}'),
+                    Text('Pcs: ${product.looseUnits}'),
                     Align(
                       alignment: Alignment.centerRight,
                       child: OutlinedButton.icon(
