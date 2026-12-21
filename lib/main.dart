@@ -1,4 +1,6 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import 'app/app.dart';
@@ -13,6 +15,20 @@ import 'features/sales/presentation/products_revision.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
+  LicenseRegistry.addLicense(() async* {
+    for (final file in [
+      'LICENSE',
+      'NOTICE-SOURCES.txt',
+      'NOTICE-4-72-Clausula-Licencia-Abierta.txt',
+      'NOTICE-pc_rebuild_7-distribution-notices.txt',
+      'NOTICE-Posti-postal-code-terms.txt',
+      'NOTICE-Unicode-3.0.txt',
+    ]) {
+      yield LicenseEntryWithLineBreaks([
+        'Country State City data',
+      ], await rootBundle.loadString('assets/india_locations/$file'));
+    }
+  });
   final dependencies = AppDependencies();
   runApp(
     MultiRepositoryProvider(

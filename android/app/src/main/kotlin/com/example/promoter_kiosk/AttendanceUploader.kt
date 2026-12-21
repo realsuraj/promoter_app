@@ -54,6 +54,10 @@ internal class AttendanceUploader {
                     val id = ack.optString("eventId")
                     val status = ack.optString("status")
                     if (id !in ids) continue
+                    if (status == "ATTENDANCE_DELETED") {
+                        db.delete("queued_location_events", "event_id=? AND owner_id=?", arrayOf(id, owner))
+                        continue
+                    }
                     if (status !in savedStatuses) {
                         db.update("queued_location_events", ContentValues().apply {
                             put("last_error", "GPS sample not acknowledged")

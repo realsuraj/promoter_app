@@ -45,6 +45,46 @@ class AttendanceTrackingService {
   int _generation = 0;
   static const _android = MethodChannel('promoter_kiosk/attendance');
   int _sampleIntervalMinutes = 15;
+  Future<void>? _resetSync;
+
+  Future<void> reconcileAttendanceResets() async {
+    if (_resetSync != null) return _resetSync!;
+    final pending = _reconcileAttendanceResets();
+    _resetSync = pending;
+    try {
+      await pending;
+    } finally {
+      _resetSync = null;
+    }
+  }
+
+  Future<void> _reconcileAttendanceResets() async {
+    final ownerId = await _tokens.userId();
+    if (ownerId == null || await _tokens.isOfflineSession()) return;
+    final Map<String, DateTime> resets;
+    try {
+      resets = await _api.getAttendanceResets();
+    } on DioException catch (error) {
+      final status = error.response?.statusCode;
+      if (status == null || status == 404 || status >= 500) return;
+      rethrow;
+    }
+    if (resets.isEmpty || await _tokens.userId() != ownerId) return;
+    final removed = await (await _queue).applyAttendanceResets(ownerId, resets);
+    final active = await _tokens.punchedPresenceId();
+    if (active != null &&
+        removed.contains(active) &&
+        await _tokens.userId() == ownerId) {
+      try {
+        await stop();
+      } finally {
+        if (await _tokens.punchedPresenceId() == active &&
+            await _tokens.userId() == ownerId) {
+          await _tokens.clearPunchIn();
+        }
+      }
+    }
+  }
 
   static Future<String?> androidTrackingStatus() async {
     if (kIsWeb || defaultTargetPlatform != TargetPlatform.android) return null;
@@ -73,6 +113,7 @@ class AttendanceTrackingService {
     final offlineMode = await _tokens.isOfflineSession();
     final ownerId = await _tokens.userId();
     if (!offlineMode && ownerId != null) {
+      await reconcileAttendanceResets();
       unawaited(_syncPunches(ownerId));
       try {
         await _syncPending(ownerId);
@@ -168,6 +209,7 @@ class AttendanceTrackingService {
 
   Future<void> resumeIfPunchedIn() async {
     _nativeConfiguration = null;
+    await reconcileAttendanceResets();
     unawaited(retryPendingUploads().catchError((Object _) {}));
     final punchedAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
@@ -279,6 +321,7 @@ class AttendanceTrackingService {
     final now = DateTime.now().toUtc();
     final day = LocalAttendanceDay.fromProfile(assigned, now);
     await queue.saveProfile(ownerId, assigned.toJson());
+    await reconcileAttendanceResets();
     await queue.requireUnusedPunchDay(ownerId, day['id']! as String);
     if (!await _tokens.isOfflineSession()) {
       try {
@@ -439,6 +482,8 @@ class AttendanceTrackingService {
         }
         assigned = PromoterProfile.fromJson(cached);
       } else {
+        await reconcileAttendanceResets();
+        if (_authorizationTimer == null || generation != _generation) return;
         unawaited(_syncPunches(ownerId));
         // Network backlogs must not block the start of sampling.
         unawaited(_syncPending(ownerId).catchError((Object _) {}));
@@ -703,6 +748,7 @@ class AttendanceTrackingService {
       );
       final byId = {for (final row in batch) row.eventId: row};
       final statuses = <String, String>{};
+      final deleted = <String>{};
       const saved = {
         'MOCK_LOCATION',
         'LOCATION_ASSIGNMENT_CHANGED',
@@ -715,7 +761,9 @@ class AttendanceTrackingService {
         final id = item['eventId'];
         final status = item['status'];
         if (id is! String || !byId.containsKey(id)) continue;
-        if (status is String && saved.contains(status)) {
+        if (status == 'ATTENDANCE_DELETED') {
+          deleted.add(id);
+        } else if (status is String && saved.contains(status)) {
           statuses[id] = status;
         } else if (item['error'] == 'DUPLICATE_SEQUENCE' ||
             status == 'DUPLICATE_SEQUENCE') {
@@ -725,14 +773,18 @@ class AttendanceTrackingService {
       if (statuses.isNotEmpty) {
         await queue.markLocationEventsProcessed(statuses);
       }
+      if (deleted.isNotEmpty)
+        await queue.discardDeletedLocationEvents(ownerId, deleted);
       final missing =
-          byId.keys.where((id) => !statuses.containsKey(id)).toList();
+          byId.keys
+              .where((id) => !statuses.containsKey(id) && !deleted.contains(id))
+              .toList();
       if (missing.isNotEmpty)
         await queue.recordLocationSyncFailure(
           missing,
           'GPS sample not acknowledged.',
         );
-      return batch.length == 100 && statuses.isNotEmpty;
+      return batch.length == 100 && (statuses.isNotEmpty || deleted.isNotEmpty);
     } on DioException catch (error) {
       await queue.recordLocationSyncFailure(
         batch.map((item) => item.eventId).toList(),

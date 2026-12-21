@@ -132,6 +132,14 @@ class ApiClient {
     return response.data!;
   }
 
+  Future<Map<String, dynamic>> addTrackerBrand(String name) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/admin/trackers/visibility/masters',
+      data: {'type': 'brand', 'name': name},
+    );
+    return response.data!;
+  }
+
   Future<void> saveTracker(
     String tracker,
     Map<String, dynamic> activity,
@@ -344,6 +352,15 @@ class ApiClient {
       '/promoter/attendance/today',
     );
     return AttendanceSnapshot.fromJson(response.data!);
+  }
+
+  Future<Map<String, DateTime>> getAttendanceResets() async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/promoter/attendance/resets',
+    );
+    return response.data!.map(
+      (day, time) => MapEntry(day, DateTime.parse(time as String).toUtc()),
+    );
   }
 
   Future<List<AttendanceHistoryDay>> getAttendanceHistory() async {

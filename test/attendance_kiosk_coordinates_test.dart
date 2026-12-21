@@ -72,6 +72,9 @@ class _Api extends ApiClient {
   Future<AttendanceSnapshot> getAttendanceToday() async => attendanceToday;
 
   @override
+  Future<Map<String, DateTime>> getAttendanceResets() async => {};
+
+  @override
   Future<void> requestKioskCoordinates({
     required String promoterId,
     required String locationId,

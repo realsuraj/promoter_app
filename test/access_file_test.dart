@@ -80,6 +80,30 @@ void main() {
     },
   );
 
+  test(
+    'attendance reset permits a fresh punch for the same work date',
+    () async {
+      await queue.saveProfile('promoter', {
+        'id': 'promoter',
+        'locationId': 'site',
+        'locationName': 'Kiosk',
+        'shiftStartsAt': '09:00',
+        'shiftEndsAt': '18:00',
+        'shiftTimezone': 'Asia/Kolkata',
+      });
+      final old = DateTime.parse('2026-12-18T09:00:00+05:30');
+      final reset = DateTime.parse('2026-12-18T10:00:00+05:30');
+      final fresh = DateTime.parse('2026-12-18T10:01:00+05:30');
+      await queue.checkIn('promoter', 'old', at: old);
+      final resets = {'promoter/2026-12-18': reset};
+      expect(await queue.applyAttendanceResets('promoter', resets), {'old'});
+      expect(await queue.openPresenceId('promoter'), isNull);
+      await queue.checkIn('promoter', 'fresh', at: fresh);
+      expect(await queue.applyAttendanceResets('promoter', resets), isEmpty);
+      expect(await queue.openPresenceId('promoter'), 'fresh');
+    },
+  );
+
   test('wrong passwords and changed files leave storage untouched', () async {
     final service = OfflineAccessService(queue: Future.value(queue));
     await expectLater(

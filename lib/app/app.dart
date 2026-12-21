@@ -28,6 +28,7 @@ import '../features/inventory/presentation/inventory_screen.dart';
 import '../features/profile/presentation/profile_screen.dart';
 import '../features/navigation/promoter_navigation.dart';
 import '../features/trackers/tracker_screen.dart';
+import '../features/authentication/presentation/employee_screen.dart';
 
 const _navy = Color(0xFF192134);
 const _blue = Color(0xFFC91622);
@@ -99,10 +100,18 @@ class _PromoterAppState extends State<PromoterApp> {
           return location == '/change-password' ? null : '/change-password';
         }
         final role = await tokens.role();
-        if (role == 'ASM' || role == 'STORE_MANAGER') {
+        if (const {
+          'ASM',
+          'HO',
+          'BRAND_MANAGER',
+          'ADMIN',
+          'SUPER_ADMIN',
+        }.contains(role)) {
           return location == '/trackers' ? null : '/trackers';
         }
-        if (location == '/trackers') return '/sales';
+        if (role != 'PROMOTER')
+          return location == '/employee' ? null : '/employee';
+        if (location == '/trackers' || location == '/employee') return '/sales';
         if (location == '/change-password' ||
             location == '/' ||
             location == '/login') {
@@ -123,6 +132,10 @@ class _PromoterAppState extends State<PromoterApp> {
         GoRoute(
           path: '/trackers',
           builder: (context, state) => const TrackerScreen(),
+        ),
+        GoRoute(
+          path: '/employee',
+          builder: (context, state) => const EmployeeScreen(),
         ),
         StatefulShellRoute.indexedStack(
           builder:
