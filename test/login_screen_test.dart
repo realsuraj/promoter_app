@@ -160,19 +160,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('ASM and Store Manager can select their own login role', (tester) async {
+  testWidgets('employee login uses a single employee account category', (
+    tester,
+  ) async {
     final repository = await _openLogin(tester, const Size(390, 844));
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Store Manager').last);
+    expect(find.text('ASM'), findsNothing);
+    expect(find.text('Brand Manager'), findsNothing);
+    await tester.tap(find.text('Employee').last);
     await tester.pumpAndSettle();
-    expect(find.text('Store Manager Login'), findsOneWidget);
+    expect(find.text('Employee Login'), findsOneWidget);
     expect(find.text('Offline Access'), findsNothing);
     await tester.enterText(find.byType(TextField).first, 'store-user');
     await tester.enterText(find.byType(TextField).last, 'secret-password');
     await tester.tap(find.widgetWithText(FilledButton, 'Login'));
     await tester.pumpAndSettle();
-    expect(repository.submittedRole, 'STORE_MANAGER');
+    expect(repository.submittedRole, 'EMPLOYEE');
   });
 
   testWidgets('password visibility and sign-in still work', (tester) async {
@@ -193,6 +197,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(repository.submittedLogin, 'EMP-01');
     expect(repository.submittedPassword, 'secret-password');
+    expect(repository.submittedRole, 'PROMOTER');
   });
 
   testWidgets(

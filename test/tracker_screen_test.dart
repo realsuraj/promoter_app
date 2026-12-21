@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import 'package:promoter_kiosk/core/network/api_client.dart';
 import 'package:promoter_kiosk/core/security/token_store.dart';
 import 'package:promoter_kiosk/features/trackers/tracker_screen.dart';
+import 'package:promoter_kiosk/features/trackers/india_locations.dart';
 
 class _Tokens extends TokenStore {
   _Tokens(this.currentRole) : super(const FlutterSecureStorage());
@@ -122,16 +123,24 @@ void main() {
   testWidgets('store manager sees assigned display agenda and editor', (
     tester,
   ) async {
-    await _open(tester, 'STORE_MANAGER');
-    expect(find.text('Store manager'), findsOneWidget);
+    await _open(tester, 'BRAND_MANAGER');
+    expect(find.text('Brand Manager'), findsOneWidget);
     expect(find.text('Central Store'), findsOneWidget);
     expect(find.text('Test ASM'), findsOneWidget);
     expect(find.text('Travel'), findsNothing);
     expect(tester.takeException(), isNull);
+    await tester.runAsync(() async {
+      final states = await IndiaLocations.states();
+      expect(states.any((state) => state['name'] == 'Maharashtra'), isTrue);
+      expect(await IndiaLocations.cities('MH'), contains('Mumbai'));
+    });
     await tester.tap(find.text('Add display'));
     await tester.pumpAndSettle();
     expect(find.text('Display details'), findsOneWidget);
     expect(find.text('Save display'), findsOneWidget);
+    expect(find.text('Outlet name'), findsOneWidget);
+    expect(find.text('State / UT'), findsOneWidget);
+    expect(find.text('City'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 }

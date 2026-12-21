@@ -573,6 +573,50 @@ class OfflineSalesQueue {
     return rows.isEmpty ? null : rows.first['presence_id']! as String;
   }
 
+  Future<Set<String>> applyAttendanceResets(
+    String ownerId,
+    Map<String, DateTime> resets,
+  ) => _database.transaction((db) async {
+    await _linkLegacyAttendance(db, ownerId);
+    final removed = <String>{};
+    for (final reset in resets.entries) {
+      final punches = await db.query(
+        'local_presence',
+        where: 'owner_id=? AND attendance_day_id=?',
+        whereArgs: [ownerId, reset.key],
+      );
+      for (final punch in punches) {
+        final at = DateTime.parse(punch['checked_in_at']! as String);
+        if (at.isAfter(reset.value)) continue;
+        final id = punch['presence_id']! as String;
+        removed.add(id);
+        await db.delete(
+          'local_presence',
+          where: 'owner_id=? AND presence_id=?',
+          whereArgs: [ownerId, id],
+        );
+      }
+      final fixes = await db.query(
+        'queued_location_events',
+        where: 'owner_id=? AND attendance_day_id=?',
+        whereArgs: [ownerId, reset.key],
+      );
+      for (final fix in fixes) {
+        final event = jsonDecode(fix['event_json']! as String) as Map;
+        final at = DateTime.parse(
+          (event['punchedAt'] ?? fix['captured_at']) as String,
+        );
+        if (at.isAfter(reset.value)) continue;
+        await db.delete(
+          'queued_location_events',
+          where: 'owner_id=? AND event_id=?',
+          whereArgs: [ownerId, fix['event_id']],
+        );
+      }
+    }
+    return removed;
+  });
+
   Future<void> requireUnusedPunchDay(String ownerId, String dayId) =>
       _database.transaction((db) => _requireUnusedPunchDay(db, ownerId, dayId));
 
@@ -752,6 +796,21 @@ class OfflineSalesQueue {
       limit: limit,
     );
     return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
+  }
+
+  Future<void> discardDeletedLocationEvents(
+    String ownerId,
+    Iterable<String> ids,
+  ) async {
+    final batch = _database.batch();
+    for (final id in ids) {
+      batch.delete(
+        'queued_location_events',
+        where: 'owner_id=? AND event_id=?',
+        whereArgs: [ownerId, id],
+      );
+    }
+    await batch.commit(noResult: true);
   }
 
   Future<DateTime?> latestLocationEventTime(String ownerId) async {

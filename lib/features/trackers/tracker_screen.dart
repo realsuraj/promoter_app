@@ -10,6 +10,7 @@ import 'package:intl/intl.dart';
 import '../../core/network/api_client.dart';
 import '../../core/security/token_store.dart';
 import '../authentication/presentation/bloc/auth_cubit.dart';
+import 'india_locations.dart';
 
 const _ink = Color(0xFF192134);
 const _muted = Color(0xFF64748B);
@@ -51,6 +52,8 @@ class _TrackerScreenState extends State<TrackerScreen> {
 
   bool get travel => tracker == 'travel';
   bool get isAsm => role == 'ASM';
+  bool get canUseTravel =>
+      isAsm || const {'HO', 'ADMIN', 'SUPER_ADMIN'}.contains(role);
   String get activity => travel ? 'trip' : 'display';
   List<String> get statuses =>
       travel
@@ -70,7 +73,7 @@ class _TrackerScreenState extends State<TrackerScreen> {
     if (!mounted) return;
     setState(() {
       role = current;
-      if (isAsm) tracker = 'travel';
+      if (canUseTravel) tracker = 'travel';
     });
     await load();
   }
@@ -497,7 +500,15 @@ class _TrackerScreenState extends State<TrackerScreen> {
     return Scaffold(
       backgroundColor: _canvas,
       appBar: AppBar(
-        title: Text(isAsm ? 'ASM workspace' : 'Store manager'),
+        title: Text(
+          isAsm
+              ? 'Area Sales Manager'
+              : role == 'HO'
+              ? 'HO'
+              : role == 'BRAND_MANAGER'
+              ? 'Brand Manager'
+              : 'Employee',
+        ),
         actions: [
           IconButton(
             tooltip: 'Refresh',
@@ -699,7 +710,7 @@ class _TrackerScreenState extends State<TrackerScreen> {
                             ),
                           ),
                         ),
-                      if (isAsm)
+                      if (canUseTravel)
                         NavigationBar(
                           height: 66,
                           selectedIndex: travel ? 0 : 1,
@@ -754,8 +765,17 @@ class _ActivityDialogState extends State<_ActivityDialog> {
   bool saving = false;
   String? error;
   Future<Uint8List>? existingPhoto;
+  late Map<String, dynamic> masters;
 
   bool get travel => widget.tracker == 'travel';
+  bool get canEnterName =>
+      const {'HO', 'ADMIN', 'SUPER_ADMIN'}.contains(widget.role);
+  int get displayMonths {
+    final from = DateTime.parse(draft['start']);
+    final to = DateTime.parse(draft['end']);
+    return (to.year - from.year) * 12 + to.month - from.month + 1;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -766,14 +786,27 @@ class _ActivityDialogState extends State<_ActivityDialog> {
             : widget.month;
     final today = DateFormat('yyyy-MM-dd').format(selected);
     final people = widget.data['people'] as List? ?? [];
+    masters = Map<String, dynamic>.from(widget.data['masters'] as Map? ?? {});
     draft = {
-      'start': today,
-      'end': today,
+      'start':
+          travel
+              ? today
+              : DateFormat(
+                'yyyy-MM-dd',
+              ).format(DateTime(selected.year, selected.month)),
+      'end':
+          travel
+              ? today
+              : DateFormat(
+                'yyyy-MM-dd',
+              ).format(DateTime(selected.year, selected.month + 1, 0)),
       'status': 'Planned',
       if (people.length == 1) 'asmId': people.first['id'],
       if (people.length == 1) 'asmName': people.first['name'],
       ...?widget.row,
     };
+    if (canEnterName && draft['asmId'] == null && draft['asmName'] != null)
+      draft['asmId'] = '';
     if (widget.row?['hasPhoto'] == true) {
       existingPhoto = widget.api.trackerPhoto(
         widget.tracker,
@@ -782,11 +815,42 @@ class _ActivityDialogState extends State<_ActivityDialog> {
     }
   }
 
-  Widget field(String key, String title) => TextFormField(
+  Widget field(String key, String title, {int? maxLength}) => TextFormField(
     initialValue: draft[key]?.toString() ?? '',
+    maxLength: maxLength,
     decoration: InputDecoration(labelText: title),
     validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
     onChanged: (v) => draft[key] = v.trim(),
+  );
+
+  Widget suggestedField(
+    String key,
+    String title,
+    Iterable<String> suggestions,
+    int maxLength,
+  ) => Autocomplete<String>(
+    initialValue: TextEditingValue(text: draft[key]?.toString() ?? ''),
+    optionsBuilder:
+        (value) => suggestions
+            .toSet()
+            .where(
+              (option) =>
+                  option.toLowerCase().contains(value.text.toLowerCase()),
+            )
+            .take(80),
+    onSelected: (value) => draft[key] = value,
+    fieldViewBuilder:
+        (context, controller, focusNode, submit) => TextFormField(
+          controller: controller,
+          focusNode: focusNode,
+          maxLength: maxLength,
+          decoration: InputDecoration(labelText: title),
+          validator:
+              (value) =>
+                  value == null || value.trim().isEmpty ? 'Required' : null,
+          onChanged: (value) => draft[key] = value.trim(),
+          onFieldSubmitted: (_) => submit(),
+        ),
   );
 
   Widget choice(
@@ -795,6 +859,7 @@ class _ActivityDialogState extends State<_ActivityDialog> {
     List<DropdownMenuItem<String>> items, {
     ValueChanged<String?>? changed,
   }) => DropdownButtonFormField<String>(
+    key: ValueKey('$key-${draft[key]}'),
     isExpanded: true,
     initialValue:
         items.any((item) => item.value == draft[key]) ? draft[key] : null,
@@ -807,6 +872,60 @@ class _ActivityDialogState extends State<_ActivityDialog> {
           changed?.call(v);
         }),
   );
+
+  Future<void> addBrand() async {
+    var input = '';
+    final name = await showDialog<String>(
+      context: context,
+      builder:
+          (context) => AlertDialog(
+            title: const Text('Add brand'),
+            content: TextField(
+              onChanged: (value) => input = value,
+              autofocus: true,
+              maxLength: 120,
+              decoration: const InputDecoration(labelText: 'Brand name'),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: const Text('Cancel'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(context, input.trim()),
+                child: const Text('Add'),
+              ),
+            ],
+          ),
+    );
+    if (name == null || name.isEmpty || !mounted) return;
+    setState(() {
+      saving = true;
+      error = null;
+    });
+    try {
+      final existing =
+          (masters['brands'] as List? ?? [])
+              .where(
+                (brand) => brand.toString().toLowerCase() == name.toLowerCase(),
+              )
+              .firstOrNull;
+      final updated =
+          existing == null ? await widget.api.addTrackerBrand(name) : masters;
+      if (mounted)
+        setState(() {
+          masters = updated;
+          draft['brand'] = existing ?? name;
+        });
+    } catch (_) {
+      if (mounted)
+        setState(
+          () => error = 'Could not add the brand. Refresh and try again.',
+        );
+    } finally {
+      if (mounted) setState(() => saving = false);
+    }
+  }
 
   List<DropdownMenuItem<String>> options(Iterable<dynamic> values) =>
       values
@@ -827,6 +946,10 @@ class _ActivityDialogState extends State<_ActivityDialog> {
     );
     if (result != null && mounted) {
       setState(() {
+        if (!travel) {
+          setDisplayPeriod(result, displayMonths);
+          return;
+        }
         draft[key] = DateFormat('yyyy-MM-dd').format(result);
         if (key == 'start' && draft['end'].compareTo(draft['start']) < 0) {
           draft['end'] = draft['start'];
@@ -835,8 +958,22 @@ class _ActivityDialogState extends State<_ActivityDialog> {
     }
   }
 
+  void setDisplayPeriod(DateTime start, int months) {
+    final first = DateTime(start.year, start.month);
+    final end = DateTime(first.year, first.month + months, 0);
+    final format = DateFormat('yyyy-MM-dd');
+    draft['start'] = format.format(first);
+    draft['end'] = format.format(
+      end.year > 9999 ? DateTime(9999, 12, 31) : end,
+    );
+  }
+
   Future<void> save() async {
     if (!form.currentState!.validate()) return;
+    if ((draft['city']?.toString().trim() ?? '').isEmpty) {
+      setState(() => error = 'Choose a city.');
+      return;
+    }
     if (draft['end'].compareTo(draft['start']) < 0) {
       setState(() => error = 'End date must be on or after start date.');
       return;
@@ -846,7 +983,10 @@ class _ActivityDialogState extends State<_ActivityDialog> {
       error = null;
     });
     try {
-      await widget.api.saveTracker(widget.tracker, draft, photo);
+      await widget.api.saveTracker(widget.tracker, {
+        ...draft,
+        'createOutlet': !travel,
+      }, photo);
       if (mounted) Navigator.pop(context, true);
     } catch (_) {
       if (mounted) {
@@ -862,14 +1002,14 @@ class _ActivityDialogState extends State<_ActivityDialog> {
   @override
   Widget build(BuildContext context) {
     final people = widget.data['people'] as List? ?? [];
-    final masters = widget.data['masters'] as Map? ?? {};
     final stores = (masters['stores'] as List? ?? []);
-    final selectedStore =
-        stores
-            .where(
-              (s) => s['name'] == draft['store'] && s['city'] == draft['city'],
-            )
-            .firstOrNull;
+    final locationRows = travel ? (widget.data['rows'] as List? ?? []) : stores;
+    final existingCities =
+        locationRows
+            .map((row) => row['city']?.toString() ?? '')
+            .where((city) => city.isNotEmpty)
+            .toSet()
+            .toList();
     return Scaffold(
       backgroundColor: _canvas,
       appBar: AppBar(
@@ -901,23 +1041,43 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                 style: const TextStyle(color: _muted),
               ),
               const SizedBox(height: 20),
-              if (widget.role == 'STORE_MANAGER')
+              if (!travel) ...[
+                suggestedField(
+                  'store',
+                  'Outlet name',
+                  stores.map((store) => store['name'].toString()),
+                  160,
+                ),
+                const SizedBox(height: 10),
+              ],
+              if (widget.role != 'ASM')
                 choice(
                   'asmId',
-                  'ASM',
-                  people
-                      .map(
-                        (p) => DropdownMenuItem<String>(
-                          value: p['id'],
-                          child: Text(p['name']),
-                        ),
-                      )
-                      .toList(),
+                  'Name',
+                  [
+                    ...people.map(
+                      (p) => DropdownMenuItem<String>(
+                        value: p['id'],
+                        child: Text(p['name']),
+                      ),
+                    ),
+                    if (canEnterName)
+                      const DropdownMenuItem(
+                        value: '',
+                        child: Text('Enter name'),
+                      ),
+                  ],
                   changed:
                       (v) =>
                           draft['asmName'] =
-                              people.firstWhere((p) => p['id'] == v)['name'],
+                              v == ''
+                                  ? ''
+                                  : people.firstWhere(
+                                    (p) => p['id'] == v,
+                                  )['name'],
                 ),
+              if (canEnterName && draft['asmId'] == '')
+                field('asmName', 'Name', maxLength: 160),
               if (widget.role == 'ASM')
                 Text(
                   'Assigned to ${draft['asmName'] ?? 'you'}',
@@ -927,44 +1087,36 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                   ),
                 ),
               const SizedBox(height: 12),
+              IndiaLocationFields(
+                value: draft['city']?.toString() ?? '',
+                existing: existingCities,
+                onChanged: (value) => draft['city'] = value,
+              ),
+              const SizedBox(height: 10),
               if (travel) ...[
-                field('city', 'City'),
-                const SizedBox(height: 10),
-                field('purpose', 'Purpose of visit'),
+                field('purpose', 'Purpose of visit', maxLength: 500),
               ] else ...[
                 choice(
                   'brand',
                   'Brand',
                   options(masters['brands'] as List? ?? []),
                 ),
-                const SizedBox(height: 10),
-                DropdownButtonFormField<int>(
-                  isExpanded: true,
-                  initialValue:
-                      selectedStore == null
-                          ? null
-                          : stores.indexOf(selectedStore),
-                  decoration: const InputDecoration(
-                    labelText: 'Store and city',
-                  ),
-                  items: List.generate(
-                    stores.length,
-                    (i) => DropdownMenuItem(
-                      value: i,
-                      child: Text(
-                        "${stores[i]['name']} – ${stores[i]['city']}",
-                      ),
+                if (canEnterName)
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton.icon(
+                      onPressed: saving ? null : addBrand,
+                      icon: const Icon(Icons.add),
+                      label: const Text('Add brand'),
                     ),
                   ),
-                  validator: (v) => v == null ? 'Required' : null,
-                  onChanged:
-                      (v) => setState(() {
-                        draft['store'] = stores[v!]['name'];
-                        draft['city'] = stores[v]['city'];
-                      }),
-                ),
                 const SizedBox(height: 10),
-                field('displayType', 'Visibility type (Gondola, Window, FSU…)'),
+                suggestedField('displayType', 'Visibility type', [
+                  'Gondola',
+                  'Window',
+                  'One-way',
+                  'FSU',
+                ], 80),
               ],
               const SizedBox(height: 24),
               const Text(
@@ -972,20 +1124,64 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
               ),
               const SizedBox(height: 8),
-              ListTile(
-                title: Text(
-                  'Start · ${DateFormat('d MMM yyyy').format(DateTime.parse(draft['start']))}',
+              if (travel) ...[
+                ListTile(
+                  title: Text(
+                    'Start · ${DateFormat('d MMM yyyy').format(DateTime.parse(draft['start']))}',
+                  ),
+                  trailing: const Icon(Icons.calendar_today),
+                  onTap: () => date('start'),
                 ),
-                trailing: const Icon(Icons.calendar_today),
-                onTap: () => date('start'),
-              ),
-              ListTile(
-                title: Text(
-                  'End · ${DateFormat('d MMM yyyy').format(DateTime.parse(draft['end']))}',
+                ListTile(
+                  title: Text(
+                    'End · ${DateFormat('d MMM yyyy').format(DateTime.parse(draft['end']))}',
+                  ),
+                  trailing: const Icon(Icons.calendar_today),
+                  onTap: () => date('end'),
                 ),
-                trailing: const Icon(Icons.calendar_today),
-                onTap: () => date('end'),
-              ),
+              ] else ...[
+                ListTile(
+                  title: Text(
+                    'Start month · ${DateFormat('MMMM yyyy').format(DateTime.parse(draft['start']))}',
+                  ),
+                  trailing: const Icon(Icons.calendar_month),
+                  onTap: () => date('start'),
+                ),
+                DropdownButtonFormField<int>(
+                  key: ValueKey(displayMonths),
+                  initialValue: displayMonths,
+                  isExpanded: true,
+                  decoration: const InputDecoration(labelText: 'Duration'),
+                  items:
+                      ({
+                              ...List.generate(36, (index) => index + 1),
+                              displayMonths,
+                            }.toList()
+                            ..sort())
+                          .map(
+                            (months) => DropdownMenuItem(
+                              value: months,
+                              child: Text(
+                                '$months ${months == 1 ? 'month' : 'months'}',
+                              ),
+                            ),
+                          )
+                          .toList(),
+                  onChanged: (months) {
+                    if (months != null)
+                      setState(
+                        () => setDisplayPeriod(
+                          DateTime.parse(draft['start']),
+                          months,
+                        ),
+                      );
+                  },
+                ),
+                Text(
+                  'Period · ${_dateRange(draft)}',
+                  style: const TextStyle(color: _muted),
+                ),
+              ],
               choice(
                 'status',
                 'Status',
@@ -1009,7 +1205,7 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                 const SizedBox(height: 12),
                 if (photo != null)
                   Image.memory(photo!, height: 150, fit: BoxFit.contain)
-                else if (existingPhoto != null)
+                else if (existingPhoto != null && draft['removePhoto'] != true)
                   FutureBuilder<Uint8List>(
                     future: existingPhoto,
                     builder:
@@ -1017,6 +1213,13 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                             snapshot.hasData
                                 ? Image.memory(snapshot.data!, height: 150)
                                 : const Text('Display photo'),
+                  ),
+                if (photo != null ||
+                    (existingPhoto != null && draft['removePhoto'] != true))
+                  Text(
+                    draft['store']?.toString() ?? '',
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                 TextButton.icon(
                   onPressed:
@@ -1030,11 +1233,26 @@ class _ActivityDialogState extends State<_ActivityDialog> {
                             );
                             if (image == null) return;
                             final bytes = await image.readAsBytes();
-                            if (mounted) setState(() => photo = bytes);
+                            if (mounted)
+                              setState(() {
+                                photo = bytes;
+                                draft['removePhoto'] = false;
+                              });
                           },
                   icon: const Icon(Icons.photo),
                   label: const Text('Choose display photo'),
                 ),
+                if (existingPhoto != null && photo == null)
+                  CheckboxListTile(
+                    value: draft['removePhoto'] == true,
+                    title: const Text('Remove saved photo'),
+                    onChanged:
+                        saving
+                            ? null
+                            : (value) => setState(
+                              () => draft['removePhoto'] = value == true,
+                            ),
+                  ),
               ],
               if (error != null)
                 Text(

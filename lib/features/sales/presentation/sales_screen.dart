@@ -233,6 +233,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   }
 
   Future<void> _loadPunchState() async {
+    if (!mounted) return;
+    try {
+      await context
+          .read<AttendanceTrackingService>()
+          .reconcileAttendanceResets();
+    } catch (_) {
+      // Keep locally recorded punch state when the server is unavailable.
+    }
     final punchedInAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
     final presenceId = await _tokens.punchedPresenceId();
@@ -345,6 +353,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       context
           .read<AttendanceTrackingService>()
           .retryPendingUploads()
+          .then((_) => _loadPunchState())
           .catchError(
             (Object error) =>
                 debugPrint('Attendance upload retry failed: $error'),

@@ -58,11 +58,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 color: loackerPaper,
                 child: LoackerLoginLayout(
                   title:
-                      _role == "ASM"
-                          ? "ASM Login"
-                          : _role == "STORE_MANAGER"
-                          ? "Store Manager Login"
-                          : "Promoter Login",
+                      _role == 'EMPLOYEE' ? 'Employee Login' : 'Promoter Login',
                   form: _signInForm(
                     auth.isLoading,
                     error,
@@ -96,11 +92,7 @@ class _LoginScreenState extends State<LoginScreen> {
           ),
           items: const [
             DropdownMenuItem(value: 'PROMOTER', child: Text('Promoter')),
-            DropdownMenuItem(value: 'ASM', child: Text('ASM')),
-            DropdownMenuItem(
-              value: 'STORE_MANAGER',
-              child: Text('Store Manager'),
-            ),
+            DropdownMenuItem(value: 'EMPLOYEE', child: Text('Employee')),
           ],
           onChanged: loading ? null : (role) => setState(() => _role = role!),
         ),
@@ -261,7 +253,10 @@ class _LoginScreenState extends State<LoginScreen> {
   String _message(Object? error) {
     if (error is DioException) {
       final status = error.response?.statusCode;
-      if (status == 401) return 'Check your employee ID and account password.';
+      if (status == 401)
+        return _role == 'EMPLOYEE'
+            ? 'Check your employee username and password.'
+            : 'Check your employee ID and account password.';
       if (status != null)
         return 'The sign-in service returned an error. Try again.';
       return 'Could not reach the sign-in service. Check your connection and try again.';
