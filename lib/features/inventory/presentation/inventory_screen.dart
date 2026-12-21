@@ -163,6 +163,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ? !_backOffice || item.hasBackOfficeStock
                   : item.id == productId,
         );
+        final orderedProducts = [
+          ...products.where((product) => product.isMini),
+          ...products.where((product) => !product.isMini),
+        ];
         return RefreshIndicator(
           onRefresh: _refresh,
           child: ListView(
@@ -218,7 +222,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       (values) => setState(() => _backOffice = values.single),
                 ),
               const SizedBox(height: 12),
-              if (products.isEmpty)
+              if (orderedProducts.isEmpty)
                 LoackerCard(
                   child: Text(
                     productId == null
@@ -226,7 +230,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         : 'This product is no longer available at your kiosk.',
                   ),
                 ),
-              for (final product in products)
+              for (final product in orderedProducts)
                 _productCard(
                   context,
                   inventory,

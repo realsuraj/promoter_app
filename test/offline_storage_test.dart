@@ -379,6 +379,36 @@ void main() {
     expect(csv, isNot(contains('password_verifier')));
   });
 
+  test(
+    'active punch lookup scopes saved GPS fixes by owner and time',
+    () async {
+      final directory = await Directory.systemTemp.createTemp('kiosk-timer-');
+      final queue = await OfflineSalesQueue.open(
+        databaseFile: '${directory.path}/timer.db',
+      );
+      try {
+        for (final (id, owner, timestamp) in [
+          ('previous', 'owner', '2026-12-12T09:14:59.900Z'),
+          ('current', 'owner', '2026-12-12T09:15:00Z'),
+          ('other', 'other-owner', '2026-12-12T09:15:01.000Z'),
+        ]) {
+          await queue.enqueueLocationEvent(
+            ownerId: owner,
+            event: {'eventId': id, 'capturedAt': timestamp},
+          );
+        }
+        final fixes = await queue.locationEvents(
+          'owner',
+          capturedSince: DateTime.utc(2026, 12, 12, 9, 15),
+        );
+        expect(fixes.map((event) => event.eventId), ['current']);
+      } finally {
+        await queue.close();
+        await directory.delete(recursive: true);
+      }
+    },
+  );
+
   test('GPS IN/OUT survives database reopen and presence CSV export', () async {
     final directory = await Directory.systemTemp.createTemp('kiosk-gps-');
     final filename = '${directory.path}/gps.db';

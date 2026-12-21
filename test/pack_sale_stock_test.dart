@@ -76,5 +76,9 @@ void main() {
     expect(find.text('Selected 2 / 2 pieces'), findsOneWidget);
     expect(find.text('5 available'), findsOneWidget);
     expect(find.text('Out of stock'), findsOneWidget);
+    expect(
+      tester.getTopLeft(find.text('Out of stock')).dy,
+      lessThan(tester.getTopLeft(find.text('4 packs available')).dy),
+    );
   });
 }
