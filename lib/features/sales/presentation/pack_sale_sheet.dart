@@ -339,32 +339,18 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        child: _ProductIdentity(
-                          product: widget.parent,
-                          subtitle: _packStockLabel(
-                            widget.parent.availableQuantity,
-                          ),
-                          warning: widget.parent.availableQuantity <= 0,
-                        ),
-                      ),
-                      IconButton(
-                        onPressed: () => Navigator.pop(context),
-                        tooltip: 'Close',
-                        icon: const Icon(Icons.close),
-                      ),
-                    ],
-                  ),
-                  const Divider(),
-                  const Row(
-                    children: [
-                      Expanded(
+                      const Expanded(
                         child: Text(
                           'Packs',
                           style: TextStyle(fontWeight: FontWeight.w600),
                         ),
                       ),
-                      Text('1'),
+                      const Text('1'),
+                      IconButton(
+                        onPressed: () => Navigator.pop(context),
+                        tooltip: 'Close',
+                        icon: const Icon(Icons.close),
+                      ),
                     ],
                   ),
                   const SizedBox(height: 8),
@@ -422,6 +408,12 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  const Divider(),
+                  _ProductIdentity(
+                    product: widget.parent,
+                    subtitle: _packStockLabel(widget.parent.availableQuantity),
+                    warning: widget.parent.availableQuantity <= 0,
+                  ),
                   if (_error != null)
                     Padding(
                       padding: const EdgeInsets.symmetric(vertical: 8),

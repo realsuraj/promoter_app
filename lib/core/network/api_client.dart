@@ -405,6 +405,37 @@ class ApiClient {
     return response.data?.whereType<String>().toList() ?? const [];
   }
 
+  Future<Map<String, dynamic>> breakStatus(String presenceId) async {
+    final response = await _dio.get<Map<String, dynamic>>(
+      '/promoter/breaks',
+      queryParameters: {'presenceId': presenceId},
+    );
+    return response.data!;
+  }
+
+  Future<Map<String, dynamic>> startBreak(
+    String presenceId,
+    String typeId,
+    String requestId,
+  ) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/promoter/breaks',
+      data: {
+        'presenceId': presenceId,
+        'typeId': typeId,
+        'requestId': requestId,
+      },
+    );
+    return response.data!;
+  }
+
+  Future<Map<String, dynamic>> endBreak(String id) async {
+    final response = await _dio.post<Map<String, dynamic>>(
+      '/promoter/breaks/$id/end',
+    );
+    return response.data!;
+  }
+
   Future<void> recordSale({
     required String productId,
     required int quantity,

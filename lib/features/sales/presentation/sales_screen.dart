@@ -18,8 +18,10 @@ import '../../../core/widgets/loacker_dashboard.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
+import '../../attendance/presentation/attendance_break_controls.dart';
 import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
+import '../../attendance/presentation/kiosk_presence_timers.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
 import '../../navigation/promoter_navigation.dart';
 import '../../profile/presentation/promoter_photo_upload.dart';
@@ -64,6 +66,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Timer? _onlineRetryTimer;
   DateTime? _punchedInAt;
   DateTime? _punchedShiftEnd;
+  String? _punchedPresenceId;
   bool _punchBusy = false;
   bool _attendanceBackgroundRestricted = false;
   List<Map<String, Object>> _cartItems = [];
@@ -165,6 +168,23 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ),
           ],
         ),
+        if (punchedIn)
+          KioskPresenceTimers(
+            key: ValueKey((_punchedInAt, _punchedPresenceId)),
+            queue: _offlineQueue,
+            ownerId: _ownerId,
+            presenceId: _punchedPresenceId,
+            punchedAt: _punchedInAt!,
+            punchEnd: _punchedShiftEnd!,
+          ),
+        if (punchedIn && _punchedPresenceId != null && !_isOfflineMode)
+          AttendanceBreakControls(
+            key: ValueKey(_punchedPresenceId),
+            api: _api,
+            presenceId: _punchedPresenceId!,
+            online: _hasNetwork,
+            punchBusy: _punchBusy,
+          ),
         if (punchedIn && !_isOfflineMode)
           OutlinedButton.icon(
             onPressed:
@@ -215,12 +235,14 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   Future<void> _loadPunchState() async {
     final punchedInAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
+    final presenceId = await _tokens.punchedPresenceId();
     final backgroundRestricted =
         await AttendanceTrackingService.isBackgroundRestricted();
     if (!mounted) return;
     setState(() {
       _punchedInAt = punchedInAt;
       _punchedShiftEnd = shiftEnd;
+      _punchedPresenceId = presenceId;
       _attendanceBackgroundRestricted = backgroundRestricted;
     });
   }
@@ -281,6 +303,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         setState(() {
           _punchedInAt = null;
           _punchedShiftEnd = null;
+          _punchedPresenceId = null;
         });
       }
     } catch (error) {

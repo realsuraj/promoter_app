@@ -152,7 +152,7 @@ class OfflineSalesQueue {
     final databasePath = await getDatabasesPath();
     final database = await openDatabase(
       databaseFile ?? path.join(databasePath, 'promoter_sales_queue.db'),
-      version: 18,
+      version: 19,
       onConfigure: (db) => db.execute('PRAGMA foreign_keys=ON'),
       onCreate: (db, version) async {
         await db.execute('''
@@ -191,6 +191,7 @@ class OfflineSalesQueue {
           )
         ''');
         await _createLocationEventTables(db);
+        await _indexLocationCaptureTime(db);
         await _createOfflineAccessTable(db);
         await _createLocalProductsTable(db);
         await _createSnapshotsTable(db);
@@ -200,6 +201,7 @@ class OfflineSalesQueue {
       onUpgrade: (db, oldVersion, newVersion) async {
         if (oldVersion < 17) await _upgradeSchema(db);
         await InventoryCounts.create(db);
+        await _indexLocationCaptureTime(db);
       },
     );
     return OfflineSalesQueue._(database);
@@ -769,16 +771,41 @@ class OfflineSalesQueue {
   Future<List<QueuedLocationEvent>> locationEvents(
     String ownerId, {
     int limit = 10000,
+    DateTime? capturedSince,
   }) async {
     final rows = await _database.query(
       'queued_location_events',
-      where: 'owner_id = ?',
-      whereArgs: [ownerId],
+      where:
+          capturedSince == null
+              ? 'owner_id = ?'
+              : 'owner_id = ? AND captured_at >= ?',
+      whereArgs: [
+        ownerId,
+        // Android and Dart use different fractional precision in UTC strings.
+        if (capturedSince != null)
+          capturedSince
+              .toUtc()
+              .subtract(const Duration(seconds: 1))
+              .toIso8601String(),
+      ],
       orderBy: 'captured_at DESC',
       limit: limit,
     );
-    return rows.map(QueuedLocationEvent.fromRow).toList(growable: false);
+    final events = rows.map(QueuedLocationEvent.fromRow);
+    if (capturedSince == null) return events.toList(growable: false);
+    return events
+        .where((fix) {
+          final capturedAt = DateTime.tryParse('${fix.event['capturedAt']}');
+          return capturedAt != null && !capturedAt.isBefore(capturedSince);
+        })
+        .toList(growable: false);
   }
+
+  static Future<void> _indexLocationCaptureTime(
+    DatabaseExecutor db,
+  ) => db.execute(
+    'CREATE INDEX IF NOT EXISTS queued_location_events_owner_capture_idx ON queued_location_events(owner_id, captured_at)',
+  );
 
   Future<List<({int rowId, QueuedLocationEvent fix})>> syncedLocationPage(
     String ownerId,

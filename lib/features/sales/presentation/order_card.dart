@@ -60,35 +60,35 @@ class OrderCard extends StatelessWidget {
             ...sale.items.map(
               (item) => Padding(
                 padding: const EdgeInsets.only(bottom: 7),
-                child: Row(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    LoackerProductImage(
-                      imageUrl: productImages[item.productId],
-                      size: 66,
-                    ),
-                    const SizedBox(width: 15),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
+                    for (final child in item.children)
+                      Padding(
+                        padding: const EdgeInsets.only(left: 15, bottom: 4),
+                        child: Text(
+                          '• ${child['productName'] ?? 'Child'} × ${child['quantity'] ?? 0}',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            height: 1.2,
+                            color: Colors.blueGrey,
+                          ),
+                        ),
+                      ),
+                    Row(
+                      children: [
+                        LoackerProductImage(
+                          imageUrl: productImages[item.productId],
+                          size: 66,
+                        ),
+                        const SizedBox(width: 15),
+                        Expanded(
+                          child: Text(
                             '${item.productName} × ${item.quantity}',
                             style: const TextStyle(fontSize: 15, height: 1.25),
                           ),
-                          for (final child in item.children)
-                            Padding(
-                              padding: const EdgeInsets.only(top: 4, left: 2),
-                              child: Text(
-                                '• ${child['productName'] ?? 'Child'} × ${child['quantity'] ?? 0}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  height: 1.2,
-                                  color: Colors.blueGrey,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
+                        ),
+                      ],
                     ),
                   ],
                 ),

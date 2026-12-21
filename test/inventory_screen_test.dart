@@ -40,6 +40,15 @@ class _InventoryApi extends ApiClient {
         'canUpdate': canUpdate,
         'products': [
           {
+            'id': 'pack',
+            'name': 'Assorted pack',
+            'sku': 'PACK',
+            'role': 'PARENT',
+            'kioskStock': 3,
+            'boxes': 0,
+            'looseUnits': 0,
+          },
+          {
             'id': 'mini',
             'name': 'Cocoa & Milk',
             'sku': 'MINI',
@@ -100,7 +109,21 @@ class _CatalogQueue extends Fake implements OfflineSalesQueue {
 
   @override
   Future<List<Map<String, Object?>>> products(String ownerId) async => [
-    {'product_id': 'mini', 'name': 'Cocoa & Milk', 'available_quantity': 5},
+    {
+      'product_id': 'pack',
+      'name': 'Assorted pack',
+      'sku': 'PACK',
+      'price': 419,
+      'available_quantity': 3,
+    },
+    {
+      'product_id': 'mini',
+      'name': 'Cocoa & Milk',
+      'sku': 'MINI',
+      'price': 0,
+      'available_quantity': 5,
+      'metadata_json': '{"role":"CHILD"}',
+    },
   ];
 }
 
@@ -213,11 +236,19 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      expect(
+        tester.getTopLeft(find.text('Cocoa & Milk')).dy,
+        lessThan(tester.getTopLeft(find.text('Assorted pack')).dy),
+      );
       await tester.tap(find.text('Products'));
       await tester.pumpAndSettle();
       expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
       expect(find.textContaining('20 loose minis'), findsOneWidget);
-      await tester.tap(find.text('View stock'));
+      expect(
+        tester.getTopLeft(find.text('Cocoa & Milk')).dy,
+        lessThan(tester.getTopLeft(find.text('Assorted pack')).dy),
+      );
+      await tester.tap(find.text('Cocoa & Milk'));
       await tester.pumpAndSettle();
       expect(find.text('Cremkakao'), findsNothing);
       expect(find.text('Kiosk minis: 8'), findsOneWidget);
@@ -270,7 +301,11 @@ void main() {
     await tester.pumpAndSettle();
     final field = find.byKey(const ValueKey(InventoryBalance.loose));
     expect(field, findsOneWidget);
-    expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    final input = find.descendant(
+      of: field,
+      matching: find.byType(EditableText),
+    );
+    expect(tester.widget<EditableText>(input).controller.text, isEmpty);
     expect(
       tester
           .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save count'))

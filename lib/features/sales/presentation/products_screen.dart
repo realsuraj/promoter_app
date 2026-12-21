@@ -10,6 +10,7 @@ import '../../inventory/domain/inventory.dart';
 import '../../inventory/data/inventory_sync.dart';
 import '../data/offline_sales_queue.dart';
 import '../data/sales_orders.dart';
+import '../domain/models.dart';
 import 'products_revision.dart';
 
 class ProductsScreen extends StatefulWidget {
@@ -19,7 +20,7 @@ class ProductsScreen extends StatefulWidget {
 }
 
 class _ProductsScreenState extends State<ProductsScreen> {
-  late Future<List<Map<String, Object?>>> _products;
+  late Future<List<Product>> _products;
   late Future<InventoryState?> _inventory;
   InventorySync? _inventorySync;
   StreamSubscription<void>? _inventoryChanges;
@@ -55,12 +56,17 @@ class _ProductsScreenState extends State<ProductsScreen> {
     super.dispose();
   }
 
-  Future<List<Map<String, Object?>>> _load() async {
+  Future<List<Product>> _load() async {
     final sharedQueue = context.read<SalesOrders?>()?.queue;
     final ownerId = await context.read<TokenStore>().userId();
     if (ownerId == null) return [];
     final queue = await (sharedQueue ?? OfflineSalesQueue.open());
-    return queue.products(ownerId);
+    final products =
+        (await queue.products(ownerId)).map(Product.fromDatabase).toList();
+    return [
+      ...products.where((product) => product.isChild),
+      ...products.where((product) => !product.isChild),
+    ];
   }
 
   Future<InventoryState?> _loadInventory() async {
@@ -115,7 +121,7 @@ class _ProductsScreenState extends State<ProductsScreen> {
         style: TextButton.styleFrom(foregroundColor: Colors.white),
       ),
     ],
-    child: FutureBuilder<List<Map<String, Object?>>>(
+    child: FutureBuilder<List<Product>>(
       future: _products,
       builder: (context, snapshot) {
         if (snapshot.hasError)
@@ -152,14 +158,13 @@ class _ProductsScreenState extends State<ProductsScreen> {
                       ),
                     ),
                   ...snapshot.data!.map((product) {
-                    final id = product['product_id'] as String?;
                     return Padding(
                       padding: const EdgeInsets.only(bottom: 11),
                       child: _ProductCard(
                         product: product,
-                        stock: stock[id],
+                        stock: stock[product.id],
                         online: inventory?.online ?? false,
-                        onTap: id == null ? null : () => _openInventory(id),
+                        onTap: () => _openInventory(product.id),
                       ),
                     );
                   }),
@@ -180,16 +185,16 @@ class _ProductCard extends StatelessWidget {
     this.onTap,
     required this.online,
   });
-  final Map<String, Object?> product;
+  final Product product;
   final InventoryProduct? stock;
   final VoidCallback? onTap;
   final bool online;
 
   @override
   Widget build(BuildContext context) {
-    final storedCount = (product['available_quantity'] as num?)?.toInt();
     final current = stock;
-    final kioskCount = current?.kioskStock ?? storedCount;
+    final kioskCount = current?.kioskStock ?? product.availableQuantity;
+    final unit = current?.unit ?? (product.isChild ? 'minis' : 'units');
     final label =
         current == null || !online ? 'Saved kiosk stock' : 'Kiosk stock';
     return InkWell(
@@ -200,7 +205,7 @@ class _ProductCard extends StatelessWidget {
         child: Row(
           children: [
             LoackerProductImage(
-              imageUrl: product['image_url']?.toString(),
+              imageUrl: product.imageUrl,
               size: 48,
               fit: BoxFit.contain,
             ),
@@ -211,9 +216,9 @@ class _ProductCard extends StatelessWidget {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Tooltip(
-                    message: product['name']?.toString() ?? 'Product',
+                    message: product.name,
                     child: Text(
-                      product['name']?.toString() ?? 'Product',
+                      product.name,
                       maxLines: 1,
                       softWrap: false,
                       overflow: TextOverflow.ellipsis,
@@ -226,9 +231,7 @@ class _ProductCard extends StatelessWidget {
                   ),
                   const SizedBox(height: 3),
                   Text(
-                    kioskCount == null
-                        ? 'Kiosk stock unavailable'
-                        : '$label: $kioskCount ${current?.unit ?? 'units'}',
+                    '$label: $kioskCount $unit',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w600,
