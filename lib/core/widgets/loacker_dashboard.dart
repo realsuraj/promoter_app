@@ -1,8 +1,12 @@
-import 'package:flutter/material.dart';
+import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+
+import '../network/api_client.dart';
 import 'loacker_brand.dart';
 
-/// Keep dashboard controls together, followed by details in one scroll view.
+/// Responsive home layout with attendance controls and a dedicated sales area.
 class LoackerHomeLayout extends StatelessWidget {
   const LoackerHomeLayout({
     super.key,
@@ -10,24 +14,26 @@ class LoackerHomeLayout extends StatelessWidget {
     required this.punchBuilder,
     required this.summary,
     required this.action,
+    required this.recentSales,
   });
 
   final Widget Function(bool compact) headerBuilder;
   final Widget Function(double tileHeight, bool compact) punchBuilder;
   final Widget summary;
   final Widget action;
+  final Widget recentSales;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, bounds) {
       final wide =
           bounds.maxWidth >= 600 && bounds.maxWidth > bounds.maxHeight * 1.2;
-      final compact = bounds.maxHeight < 560;
-      final gap = compact ? 6.0 : 10.0;
-      final padding = bounds.maxWidth < 600 ? 11.0 : 24.0;
-      final summaryHeight = compact ? 58.0 : 76.0;
-      final tileHeight = compact ? 68.0 : 100.0;
-      final buttonHeight = compact ? 44.0 : 54.0;
+      final compact = bounds.maxWidth < 400 || bounds.maxHeight < 560;
+      final gap = compact ? 8.0 : 12.0;
+      final padding = bounds.maxWidth < 400 ? 12.0 : 16.0;
+      final summaryHeight = compact ? 60.0 : 76.0;
+      final tileHeight = compact ? 60.0 : 68.0;
+      final buttonHeight = compact ? 46.0 : 52.0;
       if (wide) {
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(
@@ -56,7 +62,7 @@ class LoackerHomeLayout extends StatelessWidget {
                       Expanded(
                         child: Column(
                           children: [
-                            punchBuilder(72, true),
+                            punchBuilder(60, true),
                             const SizedBox(height: 6),
                             SizedBox(
                               height: 48,
@@ -68,6 +74,8 @@ class LoackerHomeLayout extends StatelessWidget {
                       ),
                     ],
                   ),
+                  SizedBox(height: gap),
+                  recentSales,
                 ],
               ),
             ),
@@ -78,44 +86,52 @@ class LoackerHomeLayout extends StatelessWidget {
         physics: const AlwaysScrollableScrollPhysics(
           parent: ClampingScrollPhysics(),
         ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minHeight: bounds.maxHeight),
-          child: Padding(
-            padding: EdgeInsets.fromLTRB(
-              padding,
-              compact ? 2 : 10,
-              padding,
-              compact ? 0 : 12,
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.start,
-              children: [
-                KeyedSubtree(
-                  key: const ValueKey('home-location-section'),
-                  child: headerBuilder(compact),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: gap),
-                  child: punchBuilder(tileHeight, compact),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: gap),
-                  child: SizedBox(
-                    key: const ValueKey('home-summary-section'),
-                    height: summaryHeight,
-                    child: summary,
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: BoxConstraints(maxWidth: 560),
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(
+                padding,
+                compact ? 8 : 12,
+                padding,
+                16,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  KeyedSubtree(
+                    key: const ValueKey('home-location-section'),
+                    child: headerBuilder(compact),
                   ),
-                ),
-                Padding(
-                  padding: EdgeInsets.only(top: gap),
-                  child: SizedBox(
-                    key: const ValueKey('home-action-section'),
-                    height: buttonHeight,
-                    width: double.infinity,
-                    child: action,
+                  Padding(
+                    padding: EdgeInsets.only(top: gap),
+                    child: punchBuilder(tileHeight, compact),
                   ),
-                ),
-              ],
+                  Padding(
+                    padding: EdgeInsets.only(top: gap),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        SizedBox(
+                          key: const ValueKey('home-summary-section'),
+                          height: summaryHeight,
+                          child: summary,
+                        ),
+                        SizedBox(height: compact ? 6 : 10),
+                        SizedBox(
+                          key: const ValueKey('home-action-section'),
+                          height: buttonHeight,
+                          child: action,
+                        ),
+                      ],
+                    ),
+                  ),
+                  SizedBox(height: gap + 4),
+                  recentSales,
+                ],
+              ),
             ),
           ),
         ),
@@ -124,58 +140,103 @@ class LoackerHomeLayout extends StatelessWidget {
   );
 }
 
-class LoackerGreeting extends StatelessWidget {
+class LoackerGreeting extends StatefulWidget {
   const LoackerGreeting({
     super.key,
     required this.name,
-    required this.kiosk,
+    required this.details,
+    required this.trailing,
+    this.profilePhotoUrl,
     this.compact = false,
   });
   final String name;
-  final String kiosk;
+  final Widget details;
+  final Widget trailing;
+  final String? profilePhotoUrl;
   final bool compact;
 
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(4, 0, 4, compact ? 4 : 12),
-    child: Row(
-      children: [
-        CircleAvatar(
-          radius: compact ? 18 : 23,
-          backgroundColor: loackerRed,
-          child: Icon(
-            Icons.person,
-            size: compact ? 26 : 30,
-            color: Colors.white,
-          ),
-        ),
-        const SizedBox(width: 12),
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Hello, $name',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: compact ? 16 : 18,
-                  fontWeight: FontWeight.w700,
-                  color: loackerInk,
+  State<LoackerGreeting> createState() => _LoackerGreetingState();
+}
+
+class _LoackerGreetingState extends State<LoackerGreeting> {
+  Future<Uint8List>? _photo;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _loadPhoto();
+  }
+
+  @override
+  void didUpdateWidget(covariant LoackerGreeting oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profilePhotoUrl != widget.profilePhotoUrl) _loadPhoto();
+  }
+
+  void _loadPhoto() {
+    final url = widget.profilePhotoUrl;
+    _photo =
+        url == null || url.isEmpty
+            ? null
+            : context.read<ApiClient>().promoterPhoto(url, thumbnail: true);
+  }
+
+  @override
+  Widget build(BuildContext context) => Row(
+    crossAxisAlignment: CrossAxisAlignment.center,
+    children: [
+      FutureBuilder<Uint8List>(
+        future: _photo,
+        builder:
+            (context, snapshot) => Container(
+              width: widget.compact ? 56 : 72,
+              height: widget.compact ? 72 : 90,
+              clipBehavior: Clip.antiAlias,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFE8E9),
+                borderRadius: BorderRadius.circular(9),
+                border: Border.all(color: const Color(0xFFF3D5D8)),
+              ),
+              child:
+                  snapshot.hasData
+                      ? Image.memory(snapshot.data!, fit: BoxFit.cover)
+                      : Icon(
+                        Icons.person,
+                        size: widget.compact ? 34 : 42,
+                        color: loackerRed,
+                      ),
+            ),
+      ),
+      SizedBox(width: widget.compact ? 10 : 14),
+      Expanded(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    'Hello, ${widget.name}',
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: widget.compact ? 17 : 21,
+                      fontWeight: FontWeight.w700,
+                      color: loackerInk,
+                      height: 1.15,
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 3),
-              Text(
-                'Promoter · $kiosk',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(color: Color(0xFF6E7181), fontSize: 12),
-              ),
-            ],
-          ),
+                widget.trailing,
+              ],
+            ),
+            const SizedBox(height: 5),
+            widget.details,
+          ],
         ),
-      ],
-    ),
+      ),
+    ],
   );
 }
 
@@ -195,28 +256,19 @@ class LoackerLocationRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Row(
     children: [
-      Icon(icon, size: 25, color: loackerRed),
-      const SizedBox(width: 13),
+      Icon(icon, size: 16, color: loackerRed),
+      const SizedBox(width: 6),
       Expanded(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              label,
-              style: const TextStyle(fontSize: 11, color: Color(0xFF737686)),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              value,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 14,
-                fontWeight: FontWeight.w700,
-                color: loackerInk,
-              ),
-            ),
-          ],
+        child: Text(
+          value,
+          semanticsLabel: '$label: $value',
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w600,
+            color: loackerInk,
+          ),
         ),
       ),
       if (trailing != null) trailing!,
@@ -228,15 +280,13 @@ class LoackerPunchTile extends StatelessWidget {
   const LoackerPunchTile({
     super.key,
     required this.filled,
-    required this.icon,
     required this.label,
     required this.subtitle,
     required this.onPressed,
-    this.height = 104,
+    this.height = 68,
     this.subtitleWidget,
   });
   final bool filled;
-  final IconData icon;
   final String label;
   final String subtitle;
   final VoidCallback? onPressed;
@@ -250,35 +300,29 @@ class LoackerPunchTile extends StatelessWidget {
       onPressed: onPressed,
       style: FilledButton.styleFrom(
         minimumSize: Size.fromHeight(height),
-        padding: EdgeInsets.symmetric(
-          horizontal: 6,
-          vertical: height < 90 ? 3 : 12,
-        ),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 8),
         backgroundColor: filled ? loackerRed : Colors.white,
         foregroundColor: filled ? Colors.white : loackerRed,
         disabledBackgroundColor:
-            filled ? const Color(0xFFF2CBCB) : Colors.white,
-        disabledForegroundColor: const Color(0xFFAD8282),
-        side: const BorderSide(color: loackerRed),
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(15)),
+            filled ? const Color(0xFFFCECEA) : const Color(0xFFF6F6F8),
+        disabledForegroundColor: const Color(0xFF777B86),
+        side: BorderSide(
+          color: onPressed == null ? const Color(0xFFE2DDE0) : loackerRed,
+        ),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: height < 90 ? 20 : 23),
-          SizedBox(height: height < 90 ? 3 : 6),
           Text(
             label,
             style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
           ),
-          const SizedBox(height: 3),
+          const SizedBox(height: 5),
           subtitleWidget ??
               Text(
                 subtitle,
-                style: const TextStyle(
-                  fontSize: 11,
-                  fontWeight: FontWeight.w400,
-                ),
+                style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
               ),
         ],
       ),
@@ -313,12 +357,12 @@ class LoackerShortcut extends StatelessWidget {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(icon, size: 21),
-          const SizedBox(height: 3),
+          Icon(icon, size: 20),
+          const SizedBox(height: 4),
           Text(
             label,
             textAlign: TextAlign.center,
-            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
           ),
         ],
       ),
@@ -331,21 +375,14 @@ class LoackerShortcutRow extends StatelessWidget {
   final List<Widget> actions;
 
   @override
-  Widget build(BuildContext context) => Container(
+  Widget build(BuildContext context) => Row(
     key: const ValueKey('home-shortcuts'),
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(15),
-      border: Border.all(color: const Color(0xFFE4DEDC)),
-    ),
-    child: Row(
-      children: [
-        for (var i = 0; i < actions.length; i++) ...[
-          if (i > 0)
-            Container(width: 1, height: 36, color: const Color(0xFFE4DEDC)),
-          Expanded(child: actions[i]),
-        ],
+    children: [
+      for (var i = 0; i < actions.length; i++) ...[
+        if (i > 0)
+          Container(width: 1, height: 30, color: const Color(0xFFE4DEDC)),
+        Expanded(child: actions[i]),
       ],
-    ),
+    ],
   );
 }

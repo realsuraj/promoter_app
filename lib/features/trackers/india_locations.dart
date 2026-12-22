@@ -78,7 +78,7 @@ class _IndiaLocationFieldsState extends State<IndiaLocationFields> {
   List<String> cities = [];
   String? stateCode;
   String city = '';
-  late final bool legacyCity;
+  late final String originalCity;
   bool loadingCities = false;
   int version = 0;
 
@@ -86,7 +86,7 @@ class _IndiaLocationFieldsState extends State<IndiaLocationFields> {
   void initState() {
     super.initState();
     city = widget.value;
-    legacyCity = city.isNotEmpty && !city.contains(', ');
+    originalCity = city;
     loadStates();
   }
 
@@ -174,8 +174,11 @@ class _IndiaLocationFieldsState extends State<IndiaLocationFields> {
                     ),
                   )
                   .toList(),
-          validator:
-              (value) => value == null && !legacyCity ? 'Required' : null,
+          validator: (value) => value == null &&
+                  !(originalCity.isNotEmpty && city == originalCity &&
+                      !originalCity.contains(', '))
+              ? 'Required'
+              : null,
           onChanged: (code) {
             if (code == null || code == stateCode) return;
             setState(() {
@@ -206,11 +209,15 @@ class _IndiaLocationFieldsState extends State<IndiaLocationFields> {
                   labelText: 'City',
                   hintText: loadingCities ? 'Loading cities…' : 'Search city',
                 ),
-                validator:
-                    (value) =>
-                        value == null || value.trim().isEmpty
-                            ? 'Required'
-                            : null,
+                validator: (value) {
+                  final text = value?.trim() ?? '';
+                  if (text.isEmpty) return 'Required';
+                  final fullCity = stateName == null ? text : '$text, $stateName';
+                  if (fullCity == originalCity || widget.existing.contains(fullCity)) return null;
+                  return stateName != null && cities.contains(text)
+                      ? null
+                      : 'Select a city from the list';
+                },
                 onChanged: selectCity,
                 onFieldSubmitted: (_) => onSubmitted(),
               ),

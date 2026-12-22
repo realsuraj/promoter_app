@@ -365,6 +365,14 @@ class _ProfileScreenState extends State<ProfileScreen>
             label: 'Assigned kiosk',
             value: profile['locationName']?.toString() ?? 'Not assigned',
           ),
+          if (profile['locationCity'] case final String city) ...[
+            const Divider(height: 1, color: Color(0xFFEEE9ED)),
+            _ProfileDetail(
+              icon: Icons.location_city_outlined,
+              label: 'City',
+              value: city,
+            ),
+          ],
           const Divider(height: 1, color: Color(0xFFEEE9ED)),
           _ProfileDetail(
             icon: Icons.location_on_outlined,

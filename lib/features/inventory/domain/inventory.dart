@@ -53,17 +53,20 @@ class InventorySnapshot {
   InventorySnapshot.fromJson(Map<String, dynamic> json)
     : locationId = json['locationId'] as String,
       locationName = json['locationName'] as String,
+      locationCity = json['locationCity'] as String?,
       products = (json['products'] as List<dynamic>)
           .map((row) => InventoryProduct.fromJson(row as Map<String, dynamic>))
           .toList(growable: false);
 
   final String locationId;
   final String locationName;
+  final String? locationCity;
   final List<InventoryProduct> products;
 
   Map<String, Object?> toJson() => {
     'locationId': locationId,
     'locationName': locationName,
+    'locationCity': locationCity,
     'products': products.map((product) => product.toJson()).toList(),
   };
 }

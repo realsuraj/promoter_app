@@ -151,7 +151,6 @@ class _TimerValue extends StatelessWidget {
   Widget build(BuildContext context) {
     final hours = duration.inHours.toString().padLeft(2, '0');
     final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
-    final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
@@ -160,7 +159,9 @@ class _TimerValue extends StatelessWidget {
         FittedBox(
           fit: BoxFit.scaleDown,
           child: Text(
-            '$hours:$minutes:$seconds',
+            '$hours:$minutes',
+            semanticsLabel:
+                '${duration.inHours} hours ${duration.inMinutes % 60} minutes',
             style: Theme.of(context).textTheme.titleMedium?.copyWith(
               fontSize: 16,
               fontFeatures: const [FontFeature.tabularFigures()],

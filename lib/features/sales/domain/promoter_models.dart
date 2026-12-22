@@ -7,6 +7,7 @@ class PromoterProfile {
     required this.email,
     required this.locationId,
     required this.locationName,
+    this.locationCity,
     required this.latitude,
     required this.longitude,
     required this.geofenceRadiusMeters,
@@ -33,6 +34,7 @@ class PromoterProfile {
   final String? email;
   final String? locationId;
   final String? locationName;
+  final String? locationCity;
   final double? latitude;
   final double? longitude;
   final double geofenceRadiusMeters;
@@ -81,6 +83,7 @@ class PromoterProfile {
     'email': email,
     'locationId': locationId,
     'locationName': locationName,
+    'locationCity': locationCity,
     'latitude': latitude,
     'longitude': longitude,
     'geofenceRadiusMeters': geofenceRadiusMeters,
@@ -108,6 +111,7 @@ class PromoterProfile {
         email: json['email'] as String?,
         locationId: json['locationId'] as String?,
         locationName: json['locationName'] as String?,
+        locationCity: json['locationCity'] as String?,
         latitude: (json['latitude'] as num?)?.toDouble(),
         longitude: (json['longitude'] as num?)?.toDouble(),
         geofenceRadiusMeters:

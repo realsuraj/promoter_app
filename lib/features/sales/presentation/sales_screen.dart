@@ -48,6 +48,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   late final StreamSubscription<int> _productsRevisionSubscription;
   late Future<SalesSummary> _summary;
   late final SalesOrders _orders;
+  late final Stream<SalesOrdersSnapshot> _homeRecentOrders;
 
   late Future<List<Product>> _products;
   late Future<PromoterProfile> _profile;
@@ -83,6 +84,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     _orders = context.read<SalesOrders>();
     _offlineQueue = _orders.queue;
     _ownerId = _tokens.userId();
+    _homeRecentOrders = _orders.watch(_ownerId, limit: 3);
     WidgetsBinding.instance.addObserver(this);
     _connectivitySubscription = Connectivity().onConnectivityChanged.listen(
       _onConnectivityChanged,
@@ -107,7 +109,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     unawaited(_loadQueuedSales());
   }
 
-  Widget _attendancePunchCard({double tileHeight = 104}) {
+  Widget _attendancePunchCard({double tileHeight = 104, bool compact = false}) {
     final punchedIn = _isPunchedIn;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -124,71 +126,117 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             ),
           ),
         ],
-        Row(
-          children: [
-            Expanded(
-              child: LoackerPunchTile(
-                height: tileHeight,
-                filled: true,
-                icon: Icons.location_on_outlined,
-                label: _punchBusy && !punchedIn ? 'Please wait...' : 'Punch In',
-                subtitle: '00:00:00',
-                subtitleWidget:
-                    punchedIn
-                        ? Semantics(
-                          label: 'Time on shift',
-                          child: _PunchElapsedTime(
-                            startedAt: _punchedInAt!,
-                            shiftEnd: _punchedShiftEnd!,
-                            onShiftExpired: () {
-                              if (mounted) setState(() {});
-                            },
-                            style: const TextStyle(
-                              fontSize: 13,
-                              fontWeight: FontWeight.w700,
-                              fontFamily: 'Roboto',
-                            ),
-                          ),
-                        )
-                        : null,
-                onPressed: _punchBusy || punchedIn ? null : _punchIn,
+        if (!compact) ...[
+          Row(
+            children: [
+              const Expanded(
+                child: Text(
+                  'Attendance',
+                  style: TextStyle(
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                    color: loackerInk,
+                  ),
+                ),
               ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: LoackerPunchTile(
-                height: tileHeight,
-                filled: false,
-                icon: Icons.logout_outlined,
-                label: _punchBusy && punchedIn ? 'Please wait...' : 'Punch Out',
-                subtitle: '00:00:00',
-                onPressed: _punchBusy || !punchedIn ? null : _punchOut,
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                decoration: BoxDecoration(
+                  color:
+                      punchedIn
+                          ? const Color(0xFFE5F3E7)
+                          : const Color(0xFFF0F1F3),
+                  borderRadius: BorderRadius.circular(8),
+                ),
+                child: Text(
+                  _punchBusy
+                      ? 'Processing…'
+                      : punchedIn
+                      ? 'Shift active'
+                      : 'Ready to punch in',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color:
+                        punchedIn
+                            ? const Color(0xFF276720)
+                            : const Color(0xFF686E7C),
+                  ),
+                ),
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        if (punchedIn && _punchedPresenceId != null && !_isOfflineMode)
-          AttendanceBreakControls(
-            key: ValueKey(_punchedPresenceId),
-            api: _api,
-            presenceId: _punchedPresenceId!,
-            online: _hasNetwork,
-            punchBusy: _punchBusy,
-            trailingActions: _attendanceShortcuts(),
-          )
-        else
-          LoackerShortcutRow(
-            actions: [
-              const LoackerShortcut(
-                icon: Icons.coffee_outlined,
-                label: 'Take Break',
-                description: 'Punch in online to take a break',
-                onPressed: null,
-              ),
-              ..._attendanceShortcuts(),
             ],
           ),
+          const SizedBox(height: 8),
+        ],
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: LoackerPunchTile(
+                  height: tileHeight,
+                  filled: true,
+                  label: _punchBusy && !punchedIn ? 'Punching in…' : 'Punch In',
+                  subtitle: '00:00:00',
+                  subtitleWidget:
+                      punchedIn
+                          ? Semantics(
+                            label: 'Time on shift',
+                            child: _PunchElapsedTime(
+                              startedAt: _punchedInAt!,
+                              shiftEnd: _punchedShiftEnd!,
+                              onShiftExpired: () {
+                                if (mounted) setState(() {});
+                              },
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                fontFamily: 'Roboto',
+                              ),
+                            ),
+                          )
+                          : null,
+                  onPressed: _punchBusy || punchedIn ? null : _punchIn,
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: LoackerPunchTile(
+                  height: tileHeight,
+                  filled: false,
+                  label:
+                      _punchBusy && punchedIn ? 'Punching out…' : 'Punch Out',
+                  subtitle: '00:00:00',
+                  onPressed: _punchBusy || !punchedIn ? null : _punchOut,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _attendanceCardActions() {
+    if (_isPunchedIn && _punchedPresenceId != null && !_isOfflineMode) {
+      return AttendanceBreakControls(
+        key: ValueKey(_punchedPresenceId),
+        api: _api,
+        presenceId: _punchedPresenceId!,
+        online: _hasNetwork,
+        punchBusy: _punchBusy,
+        trailingActions: _attendanceShortcuts(),
+      );
+    }
+    return LoackerShortcutRow(
+      actions: [
+        const LoackerShortcut(
+          icon: Icons.coffee_outlined,
+          label: 'Take Break',
+          description: 'Punch in online to take a break',
+          onPressed: null,
+        ),
+        ..._attendanceShortcuts(),
       ],
     );
   }
@@ -770,6 +818,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 profile: _profile,
                 refreshProfile: _reloadLocationProfile,
                 compact: compact,
+                actions: _attendanceCardActions(),
                 timers:
                     _isPunchedIn
                         ? KioskPresenceTimers(
@@ -783,7 +832,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                         : const KioskTimerRow(),
               ),
           punchBuilder:
-              (height, compact) => _attendancePunchCard(tileHeight: height),
+              (height, compact) =>
+                  _attendancePunchCard(tileHeight: height, compact: compact),
           summary: FutureBuilder<SalesSummary>(
             future: _summary,
             builder: (context, snapshot) {
@@ -809,10 +859,67 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                         (_cartItemCount == 1 ? '' : 's'),
             onPressed: _showSaleSheet,
           ),
+          recentSales: _homeRecentSales(),
         ),
       ),
     );
   }
+
+  Widget _homeRecentSales() => Column(
+    key: const ValueKey('home-recent-sales'),
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      Row(
+        children: [
+          const Expanded(
+            child: Text(
+              'Recent Sales',
+              style: TextStyle(
+                fontSize: 16,
+                fontWeight: FontWeight.w700,
+                color: loackerInk,
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => context.go('/history'),
+            child: const Text('Show More'),
+          ),
+        ],
+      ),
+      StreamBuilder<SalesOrdersSnapshot>(
+        stream: _homeRecentOrders,
+        builder: (context, snapshot) {
+          if (snapshot.hasError) {
+            return const LoackerCard(
+              child: Text('Could not load recent sales.'),
+            );
+          }
+          final orders = snapshot.data?.orders;
+          if (orders == null) {
+            return const ShimmerCardRows(
+              label: 'Loading recent sales',
+              count: 2,
+            );
+          }
+          if (orders.isEmpty) {
+            return const LoackerCard(child: Text('No sales recorded yet.'));
+          }
+          return LoackerCard(
+            padding: EdgeInsets.zero,
+            child: Column(
+              children: [
+                for (var i = 0; i < orders.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  _RecentSaleRow(sale: orders[i]),
+                ],
+              ],
+            ),
+          );
+        },
+      ),
+    ],
+  );
 
   Future<void> _reportIssue() async {
     final owner = await _ownerId;
@@ -1141,6 +1248,7 @@ class _LocationHeader extends StatefulWidget {
     required this.profile,
     required this.refreshProfile,
     required this.timers,
+    required this.actions,
     this.compact = false,
   });
   final Future<PromoterProfile> profile;
@@ -1148,6 +1256,7 @@ class _LocationHeader extends StatefulWidget {
   refreshProfile;
   final bool compact;
   final Widget timers;
+  final Widget actions;
 
   @override
   State<_LocationHeader> createState() => _LocationHeaderState();
@@ -1234,19 +1343,53 @@ class _LocationHeaderState extends State<_LocationHeader> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder<PromoterProfile>(
+  Widget build(BuildContext context) => Card(
+    margin: EdgeInsets.zero,
+    elevation: 0,
+    color: Colors.white,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: BorderRadius.circular(16),
+      side: const BorderSide(color: Color(0xFFE4DEDC)),
+    ),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Container(height: 4, color: loackerRed),
+        Padding(
+          padding: EdgeInsets.all(widget.compact ? 10 : 16),
+          child: _buildIdentity(),
+        ),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: Color(0xFFF0DEDC))),
+          ),
+          child: widget.actions,
+        ),
+        Container(
+          padding: EdgeInsets.symmetric(
+            horizontal: 10,
+            vertical: widget.compact ? 8 : 11,
+          ),
+          decoration: const BoxDecoration(
+            color: Color(0xFFFFF5F4),
+            border: Border(top: BorderSide(color: Color(0xFFF0DEDC))),
+          ),
+          child: widget.timers,
+        ),
+      ],
+    ),
+  );
+
+  Widget _buildIdentity() => FutureBuilder<PromoterProfile>(
     future: widget.profile,
     builder: (context, snapshot) {
       if (snapshot.hasError) {
-        return const Card(
-          child: Padding(
-            padding: EdgeInsets.all(14),
-            child: LoackerLocationRow(
-              icon: Icons.location_on_outlined,
-              label: 'Working location',
-              value: 'Unavailable',
-            ),
-          ),
+        return const LoackerLocationRow(
+          icon: Icons.location_on_outlined,
+          label: 'Working location',
+          value: 'Unavailable',
         );
       }
       if (!snapshot.hasData) {
@@ -1278,113 +1421,92 @@ class _LocationHeaderState extends State<_LocationHeader> {
         );
       }
       final profile = snapshot.data!;
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          LoackerGreeting(
-            name: profile.fullName,
-            kiosk: profile.locationName ?? 'Kiosk',
-            compact: widget.compact,
-          ),
-          Card(
-            margin: EdgeInsets.zero,
-            elevation: 0,
-            color: Colors.white,
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(16),
-              side: const BorderSide(color: Color(0xFFE4DEDC)),
-            ),
-            child: Padding(
-              padding: EdgeInsets.all(widget.compact ? 6 : 14),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  LoackerLocationRow(
-                    icon: Icons.location_on_outlined,
-                    label: 'Working Location',
-                    value: profile.locationName ?? 'No kiosk assigned',
-                    trailing: IconButton(
-                      tooltip:
-                          _findingCoordinates
-                              ? 'Loading kiosk location...'
-                              : profile.hasAssignedKioskCoordinates
-                              ? 'View kiosk coordinates'
-                              : profile.coordinateRequestStatus == 'PENDING'
-                              ? 'Check coordinate approval'
-                              : 'Send kiosk coordinates for approval',
-                      constraints: const BoxConstraints.tightFor(
-                        width: 36,
-                        height: 36,
-                      ),
-                      padding: const EdgeInsets.all(6),
-                      style: IconButton.styleFrom(
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                      ),
-                      onPressed:
-                          _findingCoordinates ? null : _openKioskLocation,
-                      icon:
-                          _findingCoordinates
-                              ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                              : const Icon(
-                                Icons.my_location,
-                                size: 20,
-                                color: loackerRed,
-                              ),
-                    ),
-                  ),
-                  SizedBox(height: widget.compact ? 2 : 10),
-                  Row(
-                    children: [
-                      const Icon(
-                        Icons.calendar_today_outlined,
-                        size: 21,
+      return LoackerGreeting(
+        name: profile.fullName,
+        profilePhotoUrl: profile.profilePhotoUrl,
+        compact: widget.compact,
+        trailing: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _yourLocation(profile),
+            IconButton(
+              tooltip:
+                  _findingCoordinates
+                      ? 'Loading kiosk location...'
+                      : profile.hasAssignedKioskCoordinates
+                      ? 'View kiosk coordinates'
+                      : profile.coordinateRequestStatus == 'PENDING'
+                      ? 'Check coordinate approval'
+                      : 'Send kiosk coordinates for approval',
+              constraints: const BoxConstraints.tightFor(width: 30, height: 30),
+              padding: const EdgeInsets.all(6),
+              style: IconButton.styleFrom(
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              ),
+              onPressed: _findingCoordinates ? null : _openKioskLocation,
+              icon:
+                  _findingCoordinates
+                      ? const SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                      : const Icon(
+                        Icons.my_location,
+                        size: 20,
                         color: loackerRed,
                       ),
-                      const SizedBox(width: 10),
-                      const Text(
-                        'Shift',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: Color(0xFF737686),
-                        ),
-                      ),
-                      const SizedBox(width: 7),
-                      Expanded(
-                        child: Text(
-                          _shiftLabel(profile),
-                          style: const TextStyle(
-                            fontSize: 13,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      if (profile.hasAssignedKioskCoordinates &&
-                          profile.coordinateRequestStatus == 'APPROVED')
-                        const Tooltip(
-                          message: 'Kiosk coordinates approved by admin',
-                          child: Icon(
-                            Icons.check_circle_outline,
-                            size: 17,
-                            color: Color(0xFF37852C),
-                          ),
-                        ),
-                      const SizedBox(width: 5),
-                      _yourLocation(profile),
-                    ],
-                  ),
-                  Divider(height: widget.compact ? 8 : 12),
-                  widget.timers,
-                ],
-              ),
             ),
-          ),
-        ],
+          ],
+        ),
+        details: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LoackerLocationRow(
+              icon: Icons.location_on_outlined,
+              label: 'Working Location',
+              value: [
+                profile.locationName ?? 'No kiosk assigned',
+                if (profile.locationCity?.isNotEmpty == true)
+                  profile.locationCity!,
+              ].join('\n'),
+            ),
+            SizedBox(height: widget.compact ? 5 : 7),
+            Row(
+              children: [
+                SizedBox(
+                  width: 16,
+                  child: Icon(
+                    Icons.calendar_today_outlined,
+                    size: 16,
+                    color: loackerRed,
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Flexible(
+                  child: Text(
+                    _shiftLabel(profile),
+                    semanticsLabel: 'Shift: ${_shiftLabel(profile)}',
+                    style: const TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+                if (profile.hasAssignedKioskCoordinates &&
+                    profile.coordinateRequestStatus == 'APPROVED')
+                  const Tooltip(
+                    message: 'Kiosk coordinates approved by admin',
+                    child: Icon(
+                      Icons.verified,
+                      size: 15,
+                      color: Color(0xFF37852C),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ),
       );
     },
   );
@@ -1468,15 +1590,120 @@ class _LocationHeaderState extends State<_LocationHeader> {
     );
   }
 
-  Widget _locationStatus({required String label}) => Tooltip(
-    message: label,
-    child: const Icon(Icons.info_outline, size: 17, color: Color(0xFF676A75)),
-  );
+  Widget _locationStatus({required String label}) =>
+      Semantics(label: label, child: const SizedBox.shrink());
 
   Widget _locationLoading() => ShimmerLoading(
     label: 'Checking current location',
     child: const ShimmerBar(width: 17, height: 17, radius: 8),
   );
+}
+
+class _RecentSaleRow extends StatelessWidget {
+  const _RecentSaleRow({required this.sale});
+
+  final SaleHistory sale;
+
+  @override
+  Widget build(BuildContext context) {
+    final title =
+        sale.items.isEmpty
+            ? 'Sale'
+            : sale.items.length == 1
+            ? sale.items.first.productName
+            : '${sale.items.first.productName} +${sale.items.length - 1} more';
+    final quantity = sale.items.fold<int>(
+      0,
+      (total, item) => total + item.quantity,
+    );
+    final amount = NumberFormat.currency(
+      locale: 'en_IN',
+      symbol: '₹',
+      decimalDigits: 2,
+    ).format(sale.totalAmount);
+    final status = switch (sale.status) {
+      'SYNCED' || 'CONFIRMED' => 'Synced',
+      'PENDING' => 'Pending sync',
+      _ => sale.status.replaceAll('_', ' '),
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: const Color(0xFFFFEEEB),
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(
+              Icons.receipt_long_outlined,
+              size: 20,
+              color: loackerRed,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            flex: 3,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 13,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  '${DateFormat('dd MMM, hh:mm a').format(sale.createdAt.toLocal())} · $quantity ${quantity == 1 ? 'unit' : 'units'}',
+                  style: const TextStyle(
+                    fontSize: 11,
+                    color: Color(0xFF737686),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            flex: 2,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                Text(
+                  amount,
+                  textAlign: TextAlign.end,
+                  style: const TextStyle(
+                    fontSize: 14,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  status,
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    color:
+                        status == 'Synced'
+                            ? const Color(0xFF276720)
+                            : const Color(0xFF916000),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class _SummarySection extends StatelessWidget {
@@ -1494,7 +1721,12 @@ class _SummarySection extends StatelessWidget {
         final compact = bounds.maxHeight < 76;
         return Card(
           margin: EdgeInsets.zero,
-          color: const Color(0xFFFFE7E0),
+          elevation: 0,
+          color: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: const BorderSide(color: Color(0xFFE4DEDC)),
+          ),
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: 14,
@@ -1507,10 +1739,15 @@ class _SummarySection extends StatelessWidget {
             ),
             child: Row(
               children: [
-                const SizedBox(
+                Container(
                   width: 42,
                   height: 42,
-                  child: KioskIcon('cart', size: 34, color: loackerRed),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFFEEEB),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  alignment: Alignment.center,
+                  child: const KioskIcon('cart', size: 26, color: loackerRed),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
@@ -1521,8 +1758,9 @@ class _SummarySection extends StatelessWidget {
                       const Text(
                         "Today's Sales",
                         style: TextStyle(
-                          fontSize: 13,
-                          fontWeight: FontWeight.w700,
+                          fontSize: 12,
+                          color: Color(0xFF6E7181),
+                          fontWeight: FontWeight.w500,
                         ),
                       ),
                       const SizedBox(height: 3),

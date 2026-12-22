@@ -175,6 +175,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 inventory.locationName,
                 style: Theme.of(context).textTheme.titleLarge,
               ),
+              if (inventory.locationCity?.isNotEmpty == true)
+                Text(inventory.locationCity!),
               if (!state.online)
                 const Padding(
                   padding: EdgeInsets.only(top: 6),
