@@ -124,7 +124,6 @@ void main() {
     final snapshot = (await sync.read()).snapshot!;
     await sync.stage(
       'promoter',
-      snapshot,
       InventoryCount(
         id: 'same-request',
         locationId: snapshot.locationId,

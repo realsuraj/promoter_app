@@ -77,7 +77,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
             imageUrl: imageUrl,
             balances: balances,
             onSave:
-                (counts) => _sync.stageCounts(owner, inventory, [
+                (counts) => _sync.stageCounts(owner, [
                   for (final entry in counts.entries)
                     InventoryCount(
                       id: const Uuid().v4(),
@@ -154,9 +154,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
           );
         }
         final entries = state!.entries;
-        final canEdit =
-            inventory.canCountAt(DateTime.now()) &&
-            (!state.online || inventory.canUpdate);
         final productId = widget.productId;
         final products = inventory.products.where(
           (item) =>
@@ -184,11 +181,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   child: Text(
                     'Showing saved stock. New counts sync when the connection returns.',
                   ),
-                ),
-              if (inventory.mondayOnly)
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Text('Promoter counts can be saved on Mondays (IST).'),
                 ),
               const SizedBox(height: 12),
               for (final entry in entries.where(
@@ -256,7 +248,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   inventory,
                   product,
                   entries,
-                  canEdit,
                   state.imageUrls[product.id],
                 ),
             ],
@@ -271,7 +262,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
     InventorySnapshot inventory,
     InventoryProduct product,
     List<InventoryCount> entries,
-    bool canEdit,
     String? imageUrl,
   ) {
     final showDetail = widget.productId != null;
@@ -319,8 +309,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         ),
                         TextButton.icon(
                           onPressed:
-                              canEdit &&
-                                      !pending.contains(InventoryBalance.kiosk)
+                              !pending.contains(InventoryBalance.kiosk)
                                   ? () => _edit(inventory, product, {
                                     InventoryBalance.kiosk,
                                   }, imageUrl: imageUrl)
@@ -344,7 +333,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                       alignment: Alignment.centerRight,
                       child: OutlinedButton.icon(
                         onPressed:
-                            canEdit && backOfficeBalances.isNotEmpty
+                            backOfficeBalances.isNotEmpty
                                 ? () => _edit(
                                   inventory,
                                   product,
@@ -445,8 +434,9 @@ class _CountDialogState extends State<_CountDialog> {
             for (final balance in widget.balances)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
-                child: TextField(
+                child: TextFormField(
                   key: ValueKey(balance),
+                  initialValue: widget.product.count(balance).toString(),
                   autofocus: balance == widget.balances.first,
                   enabled: !_saving,
                   keyboardType: TextInputType.number,

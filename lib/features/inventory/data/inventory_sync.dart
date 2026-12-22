@@ -75,25 +75,13 @@ class InventorySync {
     );
   }
 
-  Future<void> stage(
-    String owner,
-    InventorySnapshot snapshot,
-    InventoryCount entry,
-  ) => stageCounts(owner, snapshot, [entry]);
+  Future<void> stage(String owner, InventoryCount entry) =>
+      stageCounts(owner, [entry]);
 
-  Future<void> stageCounts(
-    String owner,
-    InventorySnapshot snapshot,
-    List<InventoryCount> entries,
-  ) async {
+  Future<void> stageCounts(String owner, List<InventoryCount> entries) async {
     if (entries.isEmpty) return;
     if (await _owner() != owner)
       throw StateError('Your session changed. Reopen inventory.');
-    if (!snapshot.canCountAt(DateTime.now())) {
-      throw StateError(
-        'Promoter inventory updates are available only on Mondays (IST).',
-      );
-    }
     final storage = await queue;
     if (entries.any((entry) => entry.balance == InventoryBalance.kiosk) &&
         (await storage.pending(owner)).isNotEmpty) {

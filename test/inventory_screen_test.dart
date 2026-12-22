@@ -304,45 +304,50 @@ void main() {
     expect(find.text('Kiosk minis'), findsNothing);
   });
 
-  testWidgets('a loose count starts blank and saves independently of boxes', (
-    tester,
-  ) async {
-    final api = await _openInventory(tester, true);
-    await tester.tap(find.text('Back office'));
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Edit').first);
-    await tester.pumpAndSettle();
-    final field = find.byKey(const ValueKey(InventoryBalance.loose));
-    expect(field, findsOneWidget);
-    final input = find.descendant(
-      of: field,
-      matching: find.byType(EditableText),
-    );
-    expect(tester.widget<EditableText>(input).controller.text, isEmpty);
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save count'))
-          .onPressed,
-      isNull,
-    );
-    await tester.enterText(field, '12.5');
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Save count'))
-          .onPressed,
-      isNull,
-    );
-    await tester.enterText(field, '0');
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Save count of 0'));
-    await tester.pumpAndSettle();
-    expect(api.saves, 1);
-    expect(find.text('Pcs: 0'), findsOneWidget);
-    expect(find.text('Cartons: 2'), findsOneWidget);
-  });
+  testWidgets(
+    'editing a piece count loads its value and saves independently of cartons',
+    (tester) async {
+      final api = await _openInventory(tester, true);
+      await tester.tap(find.text('Back office'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edit').first);
+      await tester.pumpAndSettle();
+      final field = find.byKey(const ValueKey(InventoryBalance.loose));
+      expect(field, findsOneWidget);
+      final input = find.descendant(
+        of: field,
+        matching: find.byType(EditableText),
+      );
+      expect(tester.widget<EditableText>(input).controller.text, '20');
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save count'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '12.5');
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Save count'),
+            )
+            .onPressed,
+        isNull,
+      );
+      await tester.enterText(field, '0');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save count of 0'));
+      await tester.pumpAndSettle();
+      expect(api.saves, 1);
+      expect(find.text('Pcs: 0'), findsOneWidget);
+      expect(find.text('Cartons: 2'), findsOneWidget);
+    },
+  );
 
-  testWidgets('restricted days show the balance and disable entry', (
+  testWidgets('legacy Monday settings do not disable inventory editing', (
     tester,
   ) async {
     final kioskBanner = await tester.runAsync(
@@ -361,10 +366,10 @@ void main() {
     expect(find.text('Kiosk minis: 8'), findsOneWidget);
     expect(
       find.text('Promoter counts can be saved on Mondays (IST).'),
-      findsOneWidget,
+      findsNothing,
     );
     final kioskButton = find.widgetWithText(TextButton, 'Edit').first;
-    expect(tester.widget<TextButton>(kioskButton).onPressed, isNull);
+    expect(tester.widget<TextButton>(kioskButton).onPressed, isNotNull);
     await tester.tap(find.text('Back office'));
     await tester.pumpAndSettle();
     expect(
@@ -376,6 +381,6 @@ void main() {
       findsOneWidget,
     );
     final button = find.widgetWithText(OutlinedButton, 'Edit').first;
-    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
   });
 }
