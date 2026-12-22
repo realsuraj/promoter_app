@@ -19,7 +19,6 @@ import '../../../core/widgets/loacker_page.dart';
 import '../../../core/widgets/shimmer_loading.dart';
 import '../../attendance/data/attendance_tracking_service.dart';
 import '../../attendance/presentation/attendance_break_controls.dart';
-import '../../attendance/presentation/coordinate_approval_badge.dart';
 import '../../attendance/presentation/kiosk_coordinates_dialog.dart';
 import '../../attendance/presentation/kiosk_presence_timers.dart';
 import '../../attendance/presentation/location_setup_screen.dart';
@@ -49,7 +48,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
   late final StreamSubscription<int> _productsRevisionSubscription;
   late Future<SalesSummary> _summary;
   late final SalesOrders _orders;
-  late final Stream<SalesOrdersSnapshot> _recentSales;
+
   late Future<List<Product>> _products;
   late Future<PromoterProfile> _profile;
   late final Future<OfflineSalesQueue> _offlineQueue;
@@ -89,7 +88,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       _onConnectivityChanged,
     );
     _products = _loadLocalProducts();
-    _recentSales = _orders.watch(_ownerId, limit: 5);
+
     _summary = _loadLocalSummary();
     _profile = _loadLocalProfile();
     _onlineRetryTimer = Timer.periodic(const Duration(seconds: 30), (_) {
@@ -133,7 +132,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 filled: true,
                 icon: Icons.location_on_outlined,
                 label: _punchBusy && !punchedIn ? 'Please wait...' : 'Punch In',
-                subtitle: '(Start Shift)',
+                subtitle: '00:00:00',
                 subtitleWidget:
                     punchedIn
                         ? Semantics(
@@ -162,21 +161,13 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 filled: false,
                 icon: Icons.logout_outlined,
                 label: _punchBusy && punchedIn ? 'Please wait...' : 'Punch Out',
-                subtitle: '(End Shift)',
+                subtitle: '00:00:00',
                 onPressed: _punchBusy || !punchedIn ? null : _punchOut,
               ),
             ),
           ],
         ),
-        if (punchedIn)
-          KioskPresenceTimers(
-            key: ValueKey((_punchedInAt, _punchedPresenceId)),
-            queue: _offlineQueue,
-            ownerId: _ownerId,
-            presenceId: _punchedPresenceId,
-            punchedAt: _punchedInAt!,
-            punchEnd: _punchedShiftEnd!,
-          ),
+        const SizedBox(height: 6),
         if (punchedIn && _punchedPresenceId != null && !_isOfflineMode)
           AttendanceBreakControls(
             key: ValueKey(_punchedPresenceId),
@@ -184,20 +175,40 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
             presenceId: _punchedPresenceId!,
             online: _hasNetwork,
             punchBusy: _punchBusy,
-          ),
-        if (punchedIn && !_isOfflineMode)
-          OutlinedButton.icon(
-            onPressed:
-                _punchBusy
-                    ? null
-                    : () =>
-                        PunchInNotification(addMore: true).dispatch(context),
-            icon: const Icon(Icons.add_a_photo_outlined),
-            label: const Text('Add store photos to attendance'),
+            trailingActions: _attendanceShortcuts(),
+          )
+        else
+          LoackerShortcutRow(
+            actions: [
+              const LoackerShortcut(
+                icon: Icons.coffee_outlined,
+                label: 'Take Break',
+                description: 'Punch in online to take a break',
+                onPressed: null,
+              ),
+              ..._attendanceShortcuts(),
+            ],
           ),
       ],
     );
   }
+
+  List<Widget> _attendanceShortcuts() => [
+    LoackerShortcut(
+      icon: Icons.warning_amber_rounded,
+      label: 'Report Issue',
+      onPressed: _reportIssue,
+    ),
+    LoackerShortcut(
+      icon: Icons.add_a_photo_outlined,
+      label: 'Store Photo',
+      description: 'Add store photos to attendance',
+      onPressed:
+          _isPunchedIn && !_isOfflineMode && !_punchBusy
+              ? () => PunchInNotification(addMore: true).dispatch(context)
+              : null,
+    ),
+  ];
 
   void _onProductsRevision() {
     if (mounted)
@@ -759,6 +770,17 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 profile: _profile,
                 refreshProfile: _reloadLocationProfile,
                 compact: compact,
+                timers:
+                    _isPunchedIn
+                        ? KioskPresenceTimers(
+                          key: ValueKey((_punchedInAt, _punchedPresenceId)),
+                          queue: _offlineQueue,
+                          ownerId: _ownerId,
+                          presenceId: _punchedPresenceId,
+                          punchedAt: _punchedInAt!,
+                          punchEnd: _punchedShiftEnd!,
+                        )
+                        : const KioskTimerRow(),
               ),
           punchBuilder:
               (height, compact) => _attendancePunchCard(tileHeight: height),
@@ -787,7 +809,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                         (_cartItemCount == 1 ? '' : 's'),
             onPressed: _showSaleSheet,
           ),
-          details: _homeSalesDetails(),
         ),
       ),
     );
@@ -817,58 +838,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         const SnackBar(content: Text('Issue sent to your manager.')),
       );
   }
-
-  Widget _homeSalesDetails() => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      OutlinedButton.icon(
-        onPressed: _reportIssue,
-        icon: const Icon(Icons.report_problem_outlined),
-        label: const Text('Report an issue'),
-      ),
-      Row(
-        children: [
-          const Expanded(
-            child: Text(
-              'Recent orders',
-              style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
-            ),
-          ),
-          TextButton(
-            onPressed: () => context.go('/history'),
-            child: const Text('See more'),
-          ),
-        ],
-      ),
-      const SizedBox(height: 4),
-      _recentSalesList(_recentSales),
-      const SizedBox(height: 16),
-      LoackerCard(
-        key: const ValueKey('home-exports'),
-        child: Wrap(
-          spacing: 10,
-          runSpacing: 10,
-          children: [
-            OutlinedButton.icon(
-              onPressed: () => _exportLocalData(ExportDataType.sales),
-              icon: const Icon(Icons.point_of_sale_outlined, size: 20),
-              label: const Text('Export sales'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _exportLocalData(ExportDataType.presence),
-              icon: const Icon(Icons.location_on_outlined, size: 20),
-              label: const Text('Export presence'),
-            ),
-            OutlinedButton.icon(
-              onPressed: () => _exportLocalData(ExportDataType.all),
-              icon: const Icon(Icons.archive_outlined, size: 20),
-              label: const Text('Export all'),
-            ),
-          ],
-        ),
-      ),
-    ],
-  );
 
   Future<void> _showSalesDetails(
     Stream<SalesOrdersSnapshot> orders,
@@ -1171,12 +1140,14 @@ class _LocationHeader extends StatefulWidget {
   const _LocationHeader({
     required this.profile,
     required this.refreshProfile,
+    required this.timers,
     this.compact = false,
   });
   final Future<PromoterProfile> profile;
   final Future<PromoterProfile> Function({required bool afterSubmission})
   refreshProfile;
   final bool compact;
+  final Widget timers;
 
   @override
   State<_LocationHeader> createState() => _LocationHeaderState();
@@ -1316,6 +1287,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
             compact: widget.compact,
           ),
           Card(
+            margin: EdgeInsets.zero,
             elevation: 0,
             color: Colors.white,
             shape: RoundedRectangleBorder(
@@ -1323,7 +1295,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
               side: const BorderSide(color: Color(0xFFE4DEDC)),
             ),
             child: Padding(
-              padding: EdgeInsets.all(widget.compact ? 8 : 16),
+              padding: EdgeInsets.all(widget.compact ? 6 : 14),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -1366,24 +1338,48 @@ class _LocationHeaderState extends State<_LocationHeader> {
                               ),
                     ),
                   ),
-                  SizedBox(height: widget.compact ? 6 : 13),
-                  LoackerLocationRow(
-                    icon: Icons.calendar_today_outlined,
-                    label: 'Shift',
-                    value: _shiftLabel(profile),
-                  ),
-                  SizedBox(height: widget.compact ? 6 : 12),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    crossAxisAlignment: WrapCrossAlignment.center,
+                  SizedBox(height: widget.compact ? 2 : 10),
+                  Row(
                     children: [
+                      const Icon(
+                        Icons.calendar_today_outlined,
+                        size: 21,
+                        color: loackerRed,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text(
+                        'Shift',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: Color(0xFF737686),
+                        ),
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          _shiftLabel(profile),
+                          style: const TextStyle(
+                            fontSize: 13,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
                       if (profile.hasAssignedKioskCoordinates &&
                           profile.coordinateRequestStatus == 'APPROVED')
-                        const CoordinateApprovalBadge(),
+                        const Tooltip(
+                          message: 'Kiosk coordinates approved by admin',
+                          child: Icon(
+                            Icons.check_circle_outline,
+                            size: 17,
+                            color: Color(0xFF37852C),
+                          ),
+                        ),
+                      const SizedBox(width: 5),
                       _yourLocation(profile),
                     ],
                   ),
+                  Divider(height: widget.compact ? 8 : 12),
+                  widget.timers,
                 ],
               ),
             ),
@@ -1415,8 +1411,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
     if (!profile.hasAssignedKioskCoordinates &&
         (profile.coordinateRequestStatus == 'PENDING' ||
             profile.coordinateRequestStatus == 'REJECTED')) {
-      return LoackerLocationStatus(
-        compact: widget.compact,
+      return _locationStatus(
         label:
             profile.coordinateRequestStatus == 'PENDING'
                 ? 'Kiosk coordinates awaiting approval'
@@ -1424,8 +1419,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
       );
     }
     if (!profile.trackingAuthorized || !profile.hasLocationAndShift) {
-      return LoackerLocationStatus(
-        compact: widget.compact,
+      return _locationStatus(
         label: 'Time outside this shift is recorded as OT',
       );
     }
@@ -1437,19 +1431,13 @@ class _LocationHeaderState extends State<_LocationHeader> {
       builder: (context, snapshot) {
         final position = snapshot.data;
         if (snapshot.hasError) {
-          return LoackerLocationStatus(
-            compact: widget.compact,
-            label: 'Current location unavailable',
-          );
+          return _locationStatus(label: 'Current location unavailable');
         }
         if (snapshot.connectionState != ConnectionState.done) {
           return _locationLoading();
         }
         if (position == null) {
-          return LoackerLocationStatus(
-            compact: widget.compact,
-            label: 'Enable precise GPS access',
-          );
+          return _locationStatus(label: 'Enable precise GPS access');
         }
         final latitude = profile.latitude;
         final longitude = profile.longitude;
@@ -1457,10 +1445,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
             '${position.latitude.toStringAsFixed(5)}, '
             '${position.longitude.toStringAsFixed(5)}';
         if (latitude == null || longitude == null) {
-          return LoackerLocationStatus(
-            compact: widget.compact,
-            label: coordinates,
-          );
+          return _locationStatus(label: coordinates);
         }
         final inRange =
             Geolocator.distanceBetween(
@@ -1471,20 +1456,26 @@ class _LocationHeaderState extends State<_LocationHeader> {
             ) <=
             profile.geofenceRadiusMeters;
         return Tooltip(
-          message: coordinates,
-          child: LoackerLocationStatus(
-            compact: widget.compact,
-            label: inRange ? 'You are in range' : 'You are out of range',
-            inRange: inRange,
+          message:
+              '${inRange ? 'You are in range' : 'You are out of range'} · $coordinates',
+          child: Icon(
+            inRange ? Icons.check_circle_outline : Icons.location_off_outlined,
+            size: 17,
+            color: inRange ? const Color(0xFF37852C) : loackerRed,
           ),
         );
       },
     );
   }
 
+  Widget _locationStatus({required String label}) => Tooltip(
+    message: label,
+    child: const Icon(Icons.info_outline, size: 17, color: Color(0xFF676A75)),
+  );
+
   Widget _locationLoading() => ShimmerLoading(
     label: 'Checking current location',
-    child: ShimmerBar(width: 124, height: widget.compact ? 22 : 26, radius: 16),
+    child: const ShimmerBar(width: 17, height: 17, radius: 8),
   );
 }
 
@@ -1502,22 +1493,29 @@ class _SummarySection extends StatelessWidget {
       builder: (context, bounds) {
         final compact = bounds.maxHeight < 76;
         return Card(
+          margin: EdgeInsets.zero,
           color: const Color(0xFFFFE7E0),
           child: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: 14,
-              vertical: compact ? 8 : 12,
+              vertical:
+                  bounds.maxHeight < 54
+                      ? 1
+                      : compact
+                      ? 4
+                      : 8,
             ),
             child: Row(
               children: [
-                Container(
-                  width: 44,
-                  height: 44,
-                  child: const KioskIcon('cart', size: 34, color: loackerRed),
+                const SizedBox(
+                  width: 42,
+                  height: 42,
+                  child: KioskIcon('cart', size: 34, color: loackerRed),
                 ),
                 const SizedBox(width: 14),
                 Expanded(
                   child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
@@ -1533,7 +1531,7 @@ class _SummarySection extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
-                          fontSize: compact ? 22 : 25,
+                          fontSize: compact ? 20 : 25,
                           fontWeight: FontWeight.w800,
                           height: 1.1,
                         ),
@@ -1542,6 +1540,7 @@ class _SummarySection extends StatelessWidget {
                   ),
                 ),
                 Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
                   crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
                     Text(

@@ -9,6 +9,7 @@ import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/network/api_client.dart';
+import '../../../core/widgets/loacker_dashboard.dart';
 
 class AttendanceBreakControls extends StatefulWidget {
   const AttendanceBreakControls({
@@ -17,12 +18,14 @@ class AttendanceBreakControls extends StatefulWidget {
     required this.presenceId,
     required this.online,
     required this.punchBusy,
+    this.trailingActions = const [],
   });
 
   final ApiClient api;
   final String presenceId;
   final bool online;
   final bool punchBusy;
+  final List<Widget> trailingActions;
 
   @override
   State<AttendanceBreakControls> createState() =>
@@ -238,6 +241,23 @@ class _AttendanceBreakControlsState extends State<AttendanceBreakControls>
       statusText = null;
     }
 
+    final compact = widget.trailingActions.isNotEmpty;
+    final label =
+        _saving
+            ? 'Saving…'
+            : active == null
+            ? 'Take Break'
+            : 'End Break';
+    final icon = active == null ? Icons.coffee_outlined : Icons.play_arrow;
+    final VoidCallback? action =
+        !enabled || _loadError != null || statusText != null
+            ? null
+            : active == null
+            ? () => _chooseType(types)
+            : () => _changeBreak(
+              () => widget.api.endBreak(active['id'] as String),
+              'Break ended.',
+            );
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -271,7 +291,25 @@ class _AttendanceBreakControlsState extends State<AttendanceBreakControls>
               ],
             ),
           ),
-        if (active != null || types.isNotEmpty)
+        if (compact)
+          LoackerShortcutRow(
+            actions: [
+              LoackerShortcut(
+                icon: icon,
+                label: label,
+                description: statusText,
+                onPressed:
+                    action ??
+                    (enabled &&
+                            (_loadError != null ||
+                                _status?['punchSynced'] == false)
+                        ? _refresh
+                        : null),
+              ),
+              ...widget.trailingActions,
+            ],
+          )
+        else if (active != null || types.isNotEmpty)
           OutlinedButton.icon(
             onPressed:
                 !enabled || _loadError != null
@@ -293,12 +331,14 @@ class _AttendanceBreakControlsState extends State<AttendanceBreakControls>
                   : 'End Break',
             ),
           ),
-        if (statusText != null)
+        if (statusText != null && (!compact || active != null))
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 6),
             child: Text(statusText),
           ),
-        if (enabled && (_loadError != null || _status?['punchSynced'] == false))
+        if (!compact &&
+            enabled &&
+            (_loadError != null || _status?['punchSynced'] == false))
           TextButton(onPressed: _refresh, child: const Text('Refresh breaks')),
         if (_actionMessage != null)
           Text(_actionMessage!, semanticsLabel: _actionMessage),

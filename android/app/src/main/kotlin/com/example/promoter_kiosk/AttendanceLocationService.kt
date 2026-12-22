@@ -435,7 +435,7 @@ class AttendanceLocationService : Service(), LocationListener {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(R.drawable.ic_attendance_location)
-            .setContentTitle("UDI Employer · Attendance tracking")
+            .setContentTitle("UDI Emp · Attendance tracking")
             .setContentText(text)
             .setStyle(NotificationCompat.BigTextStyle().bigText(text))
             .setContentIntent(open)

@@ -370,9 +370,13 @@ void main() {
             final action = tester.getRect(
               find.byKey(const ValueKey('home-action-section')),
             );
+            final shortcuts = tester.getRect(
+              find.byKey(const ValueKey('home-shortcuts')),
+            );
             for (final gap in [
               punch.top - header.bottom,
-              summary.top - punch.bottom,
+              shortcuts.top - punch.bottom,
+              summary.top - shortcuts.bottom,
               action.top - summary.bottom,
             ]) {
               expect(gap, inInclusiveRange(5.9, 12.1));
@@ -391,8 +395,12 @@ void main() {
           await tester.tap(find.byTooltip('More options'));
           await tester.pumpAndSettle();
           await tester.tap(find.text('Saved sales & recent sales'));
+          await tester.pump(const Duration(milliseconds: 350));
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 250)),
+          );
           await tester.pumpAndSettle();
-          expect(find.text('Saved sales').hitTestable(), findsOneWidget);
+          expect(find.text('Recent sales').hitTestable(), findsOneWidget);
           expect(tester.takeException(), isNull);
         } finally {
           await tester.pumpWidget(const SizedBox.shrink());

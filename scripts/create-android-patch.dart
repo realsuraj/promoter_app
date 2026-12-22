@@ -70,7 +70,7 @@ void _writePatch(Uint8List oldApk, Uint8List newApk, RandomAccessFile output) {
                 )
             ? old.offset
             : null;
-    final nextOffset = copyOffset == null ? null : copyOffset! + length;
+    final nextOffset = copyOffset == null ? null : copyOffset + length;
     if (offset != nextOffset) {
       flush();
       start = chunk.offset;

@@ -10,14 +10,12 @@ class LoackerHomeLayout extends StatelessWidget {
     required this.punchBuilder,
     required this.summary,
     required this.action,
-    this.details,
   });
 
   final Widget Function(bool compact) headerBuilder;
   final Widget Function(double tileHeight, bool compact) punchBuilder;
   final Widget summary;
   final Widget action;
-  final Widget? details;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -25,11 +23,11 @@ class LoackerHomeLayout extends StatelessWidget {
       final wide =
           bounds.maxWidth >= 600 && bounds.maxWidth > bounds.maxHeight * 1.2;
       final compact = bounds.maxHeight < 560;
-      final gap = compact ? 6.0 : 12.0;
-      final padding = bounds.maxWidth < 600 ? 12.0 : 24.0;
-      final summaryHeight = compact ? 64.0 : 80.0;
-      final tileHeight = compact ? 72.0 : 104.0;
-      final buttonHeight = compact ? 48.0 : 54.0;
+      final gap = compact ? 6.0 : 10.0;
+      final padding = bounds.maxWidth < 600 ? 11.0 : 24.0;
+      final summaryHeight = compact ? 58.0 : 76.0;
+      final tileHeight = compact ? 68.0 : 100.0;
+      final buttonHeight = compact ? 44.0 : 54.0;
       if (wide) {
         return SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(
@@ -38,22 +36,28 @@ class LoackerHomeLayout extends StatelessWidget {
           child: ConstrainedBox(
             constraints: BoxConstraints(minHeight: bounds.maxHeight),
             child: Padding(
-              padding: EdgeInsets.symmetric(horizontal: padding, vertical: 2),
+              padding: EdgeInsets.symmetric(horizontal: padding),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Expanded(child: headerBuilder(true)),
+                      Expanded(
+                        child: Column(
+                          children: [
+                            headerBuilder(true),
+                            const SizedBox(height: 4),
+                            SizedBox(height: 48, child: summary),
+                          ],
+                        ),
+                      ),
                       SizedBox(width: padding),
                       Expanded(
                         child: Column(
                           children: [
                             punchBuilder(72, true),
-                            const SizedBox(height: 4),
-                            SizedBox(height: 64, child: summary),
-                            const SizedBox(height: 4),
+                            const SizedBox(height: 6),
                             SizedBox(
                               height: 48,
                               width: double.infinity,
@@ -64,11 +68,6 @@ class LoackerHomeLayout extends StatelessWidget {
                       ),
                     ],
                   ),
-                  if (details != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 16, bottom: 16),
-                      child: details!,
-                    ),
                 ],
               ),
             ),
@@ -84,9 +83,9 @@ class LoackerHomeLayout extends StatelessWidget {
           child: Padding(
             padding: EdgeInsets.fromLTRB(
               padding,
-              12,
+              compact ? 2 : 10,
               padding,
-              compact ? 2 : 12,
+              compact ? 0 : 12,
             ),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.start,
@@ -116,11 +115,6 @@ class LoackerHomeLayout extends StatelessWidget {
                     child: action,
                   ),
                 ),
-                if (details != null)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 16),
-                    child: details!,
-                  ),
               ],
             ),
           ),
@@ -143,7 +137,7 @@ class LoackerGreeting extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Padding(
-    padding: EdgeInsets.fromLTRB(4, 0, 4, compact ? 6 : 12),
+    padding: EdgeInsets.fromLTRB(4, 0, 4, compact ? 4 : 12),
     child: Row(
       children: [
         CircleAvatar(
@@ -230,65 +224,6 @@ class LoackerLocationRow extends StatelessWidget {
   );
 }
 
-class LoackerLocationStatus extends StatelessWidget {
-  const LoackerLocationStatus({
-    super.key,
-    required this.label,
-    this.inRange,
-    this.compact = false,
-  });
-  final String label;
-  final bool? inRange;
-  final bool compact;
-
-  @override
-  Widget build(BuildContext context) {
-    final color =
-        inRange == null
-            ? const Color(0xFF676A75)
-            : inRange!
-            ? const Color(0xFF37852C)
-            : loackerRed;
-    return Container(
-      padding: EdgeInsets.symmetric(horizontal: 10, vertical: compact ? 4 : 6),
-      decoration: BoxDecoration(
-        color:
-            inRange == null
-                ? const Color(0xFFF2F2F4)
-                : inRange!
-                ? const Color(0xFFE4F4DE)
-                : const Color(0xFFFFE5E1),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Icon(
-            inRange == null
-                ? Icons.location_on_outlined
-                : inRange!
-                ? Icons.check_circle
-                : Icons.location_off_outlined,
-            size: 13,
-            color: color,
-          ),
-          const SizedBox(width: 5),
-          Flexible(
-            child: Text(
-              label,
-              style: TextStyle(
-                fontSize: 11,
-                color: color,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
 class LoackerPunchTile extends StatelessWidget {
   const LoackerPunchTile({
     super.key,
@@ -317,7 +252,7 @@ class LoackerPunchTile extends StatelessWidget {
         minimumSize: Size.fromHeight(height),
         padding: EdgeInsets.symmetric(
           horizontal: 6,
-          vertical: height < 90 ? 6 : 12,
+          vertical: height < 90 ? 3 : 12,
         ),
         backgroundColor: filled ? loackerRed : Colors.white,
         foregroundColor: filled ? Colors.white : loackerRed,
@@ -347,6 +282,70 @@ class LoackerPunchTile extends StatelessWidget {
               ),
         ],
       ),
+    ),
+  );
+}
+
+class LoackerShortcut extends StatelessWidget {
+  const LoackerShortcut({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.onPressed,
+    this.description,
+  });
+  final IconData icon;
+  final String label;
+  final VoidCallback? onPressed;
+  final String? description;
+
+  @override
+  Widget build(BuildContext context) => Tooltip(
+    message: description ?? label,
+    child: TextButton(
+      onPressed: onPressed,
+      style: TextButton.styleFrom(
+        foregroundColor: loackerRed,
+        padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+        minimumSize: const Size(0, 48),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 21),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+          ),
+        ],
+      ),
+    ),
+  );
+}
+
+class LoackerShortcutRow extends StatelessWidget {
+  const LoackerShortcutRow({super.key, required this.actions});
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    key: const ValueKey('home-shortcuts'),
+    decoration: BoxDecoration(
+      color: Colors.white,
+      borderRadius: BorderRadius.circular(15),
+      border: Border.all(color: const Color(0xFFE4DEDC)),
+    ),
+    child: Row(
+      children: [
+        for (var i = 0; i < actions.length; i++) ...[
+          if (i > 0)
+            Container(width: 1, height: 36, color: const Color(0xFFE4DEDC)),
+          Expanded(child: actions[i]),
+        ],
+      ],
     ),
   );
 }

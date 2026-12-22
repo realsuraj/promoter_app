@@ -400,7 +400,7 @@ class _PromoterAppState extends State<PromoterApp> {
   Widget build(BuildContext context) => BlocProvider.value(
     value: _authCubit,
     child: MaterialApp.router(
-      title: 'UDI Employer',
+      title: 'UDI Emp',
       scaffoldMessengerKey: _messenger,
       debugShowCheckedModeBanner: false,
       theme: ThemeData(

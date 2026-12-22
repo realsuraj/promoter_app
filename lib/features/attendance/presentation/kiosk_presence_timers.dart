@@ -112,22 +112,33 @@ class _KioskPresenceTimersState extends State<KioskPresenceTimers>
             ? 'Could not read saved GPS samples'
             : 'Waiting for a GPS sample',
     };
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 8),
-      child: Column(
-        children: [
-          Row(
-            children: [
-              Expanded(child: _TimerValue('Inside kiosk', time.inside)),
-              Expanded(child: _TimerValue('Outside kiosk', time.outside)),
-            ],
-          ),
-          const SizedBox(height: 4),
-          Text(status, textAlign: TextAlign.center),
-        ],
+    return Tooltip(
+      message: status,
+      child: Semantics(
+        label: status,
+        child: KioskTimerRow(inside: time.inside, outside: time.outside),
       ),
     );
   }
+}
+
+class KioskTimerRow extends StatelessWidget {
+  const KioskTimerRow({
+    super.key,
+    this.inside = Duration.zero,
+    this.outside = Duration.zero,
+  });
+  final Duration inside;
+  final Duration outside;
+
+  @override
+  Widget build(BuildContext context) => Row(
+    children: [
+      Expanded(child: _TimerValue('Kiosk in', inside)),
+      Container(width: 1, height: 20, color: const Color(0xFFE4DEDC)),
+      Expanded(child: _TimerValue('Kiosk out', outside)),
+    ],
+  );
 }
 
 class _TimerValue extends StatelessWidget {
@@ -141,14 +152,20 @@ class _TimerValue extends StatelessWidget {
     final hours = duration.inHours.toString().padLeft(2, '0');
     final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
     final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
-    return Column(
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text(label, textAlign: TextAlign.center),
-        Text(
-          '$hours:$minutes:$seconds',
-          style: Theme.of(context).textTheme.titleMedium?.copyWith(
-            fontFeatures: const [FontFeature.tabularFigures()],
-            fontWeight: FontWeight.bold,
+        Flexible(child: Text(label, style: const TextStyle(fontSize: 11))),
+        const SizedBox(width: 5),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(
+            '$hours:$minutes:$seconds',
+            style: Theme.of(context).textTheme.titleMedium?.copyWith(
+              fontSize: 16,
+              fontFeatures: const [FontFeature.tabularFigures()],
+              fontWeight: FontWeight.bold,
+            ),
           ),
         ),
       ],
