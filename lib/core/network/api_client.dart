@@ -400,10 +400,10 @@ class ApiClient {
         .toList(growable: false);
   }
 
-  Future<void> reportLocationStatus(String status) async {
+  Future<void> reportLocationStatus(String status, String presenceId) async {
     await _dio.post<void>(
       '/promoter/location-status',
-      data: {'status': status},
+      data: {'status': status, 'presenceId': presenceId},
     );
   }
 

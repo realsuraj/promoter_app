@@ -74,11 +74,14 @@ Future<bool> showLocationPermissionHint(BuildContext context) async =>
 
 /// Shows the location disclosure and asks for permission without blocking the
 /// promoter from opening the app when they choose Not now.
-Future<bool> showLocationConsentPrompt(BuildContext context) async {
+Future<bool> showLocationConsentPrompt(
+  BuildContext context, {
+  String? issue,
+}) async {
   return await showDialog<bool>(
         context: context,
         barrierDismissible: true,
-        builder: (_) => const _LocationConsentDialog(),
+        builder: (_) => _LocationConsentDialog(issue: issue),
       ) ??
       false;
 }
@@ -107,7 +110,8 @@ Future<bool> _requestAttendanceNotifications() async {
 }
 
 class _LocationConsentDialog extends StatefulWidget {
-  const _LocationConsentDialog();
+  const _LocationConsentDialog({this.issue});
+  final String? issue;
 
   @override
   State<_LocationConsentDialog> createState() => _LocationConsentDialogState();
@@ -118,11 +122,23 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
   bool _working = false;
   bool _waitingForSettings = false;
   bool _recheckPending = false;
+  bool _openServices = false;
   String? _message;
 
   @override
   void initState() {
     super.initState();
+    _openServices = widget.issue == 'GPS_DISABLED';
+    _message = switch (widget.issue) {
+      'GPS_DISABLED' => 'Turn on location services so attendance can resume.',
+      'PRECISE_REQUIRED' =>
+        'Open Permissions → Location and turn on precise location.',
+      'BACKGROUND_PERMISSION_REQUIRED' =>
+        'Location is only allowed while the app is open. Go to Permissions → Location → Allow all the time.',
+      'PERMISSION_REQUIRED' =>
+        'Open Permissions → Location → Allow all the time and enable precise location.',
+      _ => null,
+    };
     WidgetsBinding.instance.addObserver(this);
   }
 
@@ -149,6 +165,7 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
     bool locationServices = false,
   }) async {
     if (!mounted) return;
+    _openServices = locationServices;
     setState(() => _message = message);
     if (!openSettings) return;
     _waitingForSettings = true;
@@ -257,10 +274,12 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
     insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 24),
     icon: const Icon(Icons.location_on_outlined, size: 22),
     iconPadding: const EdgeInsets.only(top: 16, bottom: 4),
-    title: const Text(
-      'Enable location for attendance?',
+    title: Text(
+      widget.issue == null
+          ? 'Enable location for attendance?'
+          : 'Attendance GPS paused',
       textAlign: TextAlign.center,
-      style: TextStyle(fontSize: 20),
+      style: const TextStyle(fontSize: 20),
     ),
     titlePadding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
     contentPadding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
@@ -306,7 +325,16 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
                 minimumSize: const Size(0, 44),
                 padding: const EdgeInsets.symmetric(horizontal: 12),
               ),
-              onPressed: _working ? null : _allowLocation,
+              onPressed:
+                  _working
+                      ? null
+                      : widget.issue == null
+                      ? _allowLocation
+                      : () => _showSettings(
+                        _message ?? 'Check location access.',
+                        openSettings: true,
+                        locationServices: _openServices,
+                      ),
               icon:
                   _working
                       ? const SizedBox(
@@ -316,7 +344,11 @@ class _LocationConsentDialogState extends State<_LocationConsentDialog>
                       )
                       : const Icon(Icons.my_location, size: 18),
               label: Text(
-                _working ? 'Checking…' : 'Allow location',
+                _working
+                    ? 'Checking…'
+                    : widget.issue == null
+                    ? 'Allow location'
+                    : 'Open settings',
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),

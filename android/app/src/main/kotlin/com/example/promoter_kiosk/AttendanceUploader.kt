@@ -9,6 +9,28 @@ import java.net.URI
 
 /** Uploads already saved fixes with a shift-limited, location-only credential. */
 internal class AttendanceUploader {
+    fun reportIssue(settings: JSONObject, status: String) {
+        val token = settings.optString("uploadToken")
+        val address = settings.optString("uploadUrl")
+        if (token.isBlank() || address.isBlank() || settings.isNull("presenceId")) return
+        val uri = URI(address)
+        require(uri.scheme in listOf("http", "https") && uri.host != null &&
+            uri.userInfo == null && uri.path.endsWith("/promoter/location-events/batch"))
+        val connection = uri.resolve("../location-status").toURL().openConnection() as HttpURLConnection
+        try {
+            connection.requestMethod = "POST"
+            connection.connectTimeout = 4000
+            connection.readTimeout = 4000
+            connection.instanceFollowRedirects = false
+            connection.setRequestProperty("Authorization", "Bearer $token")
+            connection.setRequestProperty("Content-Type", "application/json")
+            connection.doOutput = true
+            val body = JSONObject().put("presenceId", settings.getString("presenceId")).put("status", status)
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            check(connection.responseCode == 200)
+        } finally { connection.disconnect() }
+    }
+
     fun upload(settings: JSONObject): Int {
         val token = settings.optString("uploadToken")
         val address = settings.optString("uploadUrl")

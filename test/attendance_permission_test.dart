@@ -88,7 +88,7 @@ void main() {
     );
   });
 
-  Future<void> punchIn(WidgetTester tester) async {
+  Future<void> punchIn(WidgetTester tester, {String? issue}) async {
     await tester.pumpWidget(
       RepositoryProvider<TokenStore>.value(
         value: tokens,
@@ -98,7 +98,13 @@ void main() {
                 (context) => Scaffold(
                   body: FilledButton(
                     onPressed: () async {
-                      allowed = await ensureAttendanceLocationAccess(context);
+                      allowed =
+                          issue == null
+                              ? await ensureAttendanceLocationAccess(context)
+                              : await showLocationConsentPrompt(
+                                context,
+                                issue: issue,
+                              );
                     },
                     child: const Text('Punch In'),
                   ),
@@ -147,7 +153,7 @@ void main() {
       );
       await tester.tap(find.text('Punch In'));
       await tester.pumpAndSettle();
-      expect(find.text('Register kiosk coordinates'), findsOneWidget);
+      expect(find.text('Request kiosk coordinate approval'), findsOneWidget);
       expect(find.textContaining('Test kiosk'), findsOneWidget);
       expect(location.requests, 0);
       await tester.tap(find.text('Cancel'));
@@ -247,6 +253,23 @@ void main() {
     location.enabled = true;
     await returnFromSettings(tester);
     expect(allowed, isTrue);
+  });
+
+  testWidgets('active punch opens settings and rechecks always access', (
+    tester,
+  ) async {
+    tokens.consent = true;
+    location.permission = LocationPermission.whileInUse;
+    await punchIn(tester, issue: 'BACKGROUND_PERMISSION_REQUIRED');
+    expect(find.text('Attendance GPS paused'), findsOneWidget);
+    expect(find.textContaining('Permissions → Location'), findsOneWidget);
+    await tester.tap(find.text('Open settings'));
+    await tester.pumpAndSettle();
+    expect(location.appSettingsOpened, 1);
+    location.permission = LocationPermission.always;
+    await returnFromSettings(tester);
+    expect(allowed, isTrue);
+    expect(location.appSettingsOpened, 1);
   });
 
   testWidgets('foreground access alone requires background permission', (

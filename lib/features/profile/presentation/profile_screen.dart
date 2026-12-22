@@ -438,6 +438,11 @@ class _ProfileScreenState extends State<ProfileScreen>
 
   Widget _settingsCard() => LoackerCard(
     padding: EdgeInsets.zero,
+    child: _settingsContents(),
+  );
+
+  Widget _settingsContents() => Material(
+    type: MaterialType.transparency,
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

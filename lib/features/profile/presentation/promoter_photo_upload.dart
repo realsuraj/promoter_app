@@ -88,6 +88,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
   DateTime? _capturedAt;
   String? _message;
   bool _busy = false;
+  String _progress = '';
   bool get _punch => widget.punchId != null;
   bool get _workPhoto => !widget.profile && !_punch && !widget.issue;
   final _shots =
@@ -114,6 +115,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
 
   Future<void> _pick(ImageSource source) async {
     setState(() {
+      _progress = 'Opening camera…';
       _busy = true;
       _message = null;
     });
@@ -156,6 +158,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
     bool recovered = false,
   }) async {
     setState(() {
+      _progress = 'Preparing photo and checking GPS…';
       _busy = true;
       _message = null;
     });
@@ -170,7 +173,18 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
       }
       if (_punch && source != ImageSource.camera)
         throw StateError('Take a new camera photo.');
-      final gps = _punch ? await _workLocation() : null;
+      Position? location;
+      late final Uint8List jpeg;
+      await Future.wait<void>([
+        if (_punch)
+          _workLocation().then<void>((value) {
+            location = value;
+          }),
+        file.readAsBytes().then<void>((bytes) async {
+          jpeg = await compute(_normalizePhoto, bytes);
+        }),
+      ], eagerError: true);
+      final gps = location;
       if (gps != null &&
           (gps.timestamp.difference(capturedAt!).abs() >
                   const Duration(seconds: 90) ||
@@ -178,7 +192,6 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
                   const Duration(seconds: 60))) {
         throw StateError('GPS was not current. Please take another photo.');
       }
-      final jpeg = await compute(_normalizePhoto, await file.readAsBytes());
       if (!mounted) return;
       setState(() {
         if (gps != null) {
@@ -225,6 +238,27 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
         'Allow location in your phone settings to upload $photoType.',
       );
     }
+    if (_punch && !kIsWeb) {
+      // Attendance tracking may already have a recent, precise fix.
+      Position? recent;
+      try {
+        recent = await Geolocator.getLastKnownPosition().timeout(
+          const Duration(milliseconds: 500),
+          onTimeout: () => null,
+        );
+      } catch (_) {
+        // Some devices only support requesting a live fix.
+      }
+      if (recent != null &&
+          !recent.isMocked &&
+          recent.accuracy > 0 &&
+          recent.accuracy <= 25 &&
+          !recent.timestamp.isAfter(DateTime.now()) &&
+          DateTime.now().difference(recent.timestamp) <=
+              const Duration(seconds: 10)) {
+        return recent;
+      }
+    }
     final position = await Geolocator.getCurrentPosition(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.high,
@@ -246,6 +280,7 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
     final api = context.read<ApiClient>();
     final tokens = context.read<TokenStore>();
     setState(() {
+      _progress = 'Uploading photos…';
       _busy = true;
       _message = null;
     });
@@ -327,17 +362,177 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
     }
   }
 
+  Widget _attendancePage(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final count = _shots.length;
+    void capture() => _pick(ImageSource.camera);
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(title: const Text('Attendance photos')),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(20),
+            children: [
+              Row(
+                children: [
+                  Icon(
+                    Icons.check_circle,
+                    color: Colors.green.shade700,
+                    size: 20,
+                  ),
+                  const SizedBox(width: 8),
+                  Text('Punched in', style: theme.textTheme.titleSmall),
+                ],
+              ),
+              const SizedBox(height: 20),
+              if (count == 0)
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 32,
+                  ),
+                  decoration: BoxDecoration(
+                    color: colors.primary.withValues(alpha: 0.05),
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(
+                      color: colors.primary.withValues(alpha: 0.16),
+                    ),
+                  ),
+                  child: Column(
+                    children: [
+                      Icon(
+                        Icons.storefront_outlined,
+                        size: 56,
+                        color: colors.primary,
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        'Show your store',
+                        style: theme.textTheme.titleLarge,
+                        textAlign: TextAlign.center,
+                      ),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Take a clear photo of your store or kiosk with the display in view.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ],
+                  ),
+                ),
+              for (final (index, shot) in _shots.indexed)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: ClipRRect(
+                    borderRadius: BorderRadius.circular(10),
+                    child: Image.memory(
+                      shot.bytes,
+                      width: 56,
+                      height: 56,
+                      fit: BoxFit.cover,
+                      cacheWidth: 160,
+                    ),
+                  ),
+                  title: Text('Store photo ${index + 1}'),
+                  subtitle: Text(
+                    MaterialLocalizations.of(context).formatTimeOfDay(
+                      TimeOfDay.fromDateTime(shot.time.toLocal()),
+                    ),
+                  ),
+                  trailing: IconButton(
+                    tooltip: 'Remove photo',
+                    onPressed:
+                        _busy
+                            ? null
+                            : () => setState(() => _shots.remove(shot)),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+
+              const SizedBox(height: 16),
+              Row(
+                children: [
+                  Icon(
+                    Icons.location_on_outlined,
+                    size: 20,
+                    color: colors.onSurfaceVariant,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      'GPS location and time are saved with each photo.',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 24),
+              if (_message != null)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 16),
+                  child: Text(_message!, style: TextStyle(color: colors.error)),
+                ),
+              if (_busy)
+                Semantics(
+                  liveRegion: true,
+                  child: Row(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      const SizedBox.square(
+                        dimension: 20,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                      const SizedBox(width: 12),
+                      Flexible(child: Text(_progress)),
+                    ],
+                  ),
+                )
+              else if (count == 0) ...[
+                FilledButton.icon(
+                  onPressed: capture,
+                  icon: const Icon(Icons.photo_camera_outlined),
+                  label: const Text('Take store photo'),
+                ),
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('Add photos later'),
+                ),
+              ] else ...[
+                FilledButton.icon(
+                  onPressed: _upload,
+                  icon: const Icon(Icons.cloud_upload_outlined),
+                  label: Text(
+                    count == 1 ? 'Upload 1 photo' : 'Upload $count photos',
+                  ),
+                ),
+                const SizedBox(height: 10),
+                OutlinedButton.icon(
+                  onPressed: capture,
+                  icon: const Icon(Icons.add_a_photo_outlined),
+                  label: const Text('Add another photo'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (_punch) return _attendancePage(context);
     final photo = _photo;
     return PopScope(
       canPop: !_busy,
       child: Scaffold(
         appBar: AppBar(
           title: Text(
-            widget.punchId != null
-                ? 'Attendance photos'
-                : widget.issue
+            widget.issue
                 ? 'Report an issue'
                 : (widget.profile ? 'Profile photo' : 'Upload work photo'),
           ),
@@ -345,36 +540,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
         body: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            if (widget.punchId != null)
-              const Text(
-                'Take photos of your store or kiosk for this punch-in. Each photo includes its capture time and GPS location.',
-              ),
             if (widget.issue)
               const Text(
                 'Take a photo and describe the problem. Your manager can use your registered contact details to follow up.',
-              ),
-            for (final (index, shot) in _shots.indexed)
-              ListTile(
-                contentPadding: EdgeInsets.zero,
-                leading: Image.memory(
-                  shot.bytes,
-                  width: 56,
-                  height: 56,
-                  fit: BoxFit.cover,
-                  cacheWidth: 160,
-                ),
-                title: Text('Store photo ${index + 1}'),
-                subtitle: Text(
-                  MaterialLocalizations.of(context).formatTimeOfDay(
-                    TimeOfDay.fromDateTime(shot.time.toLocal()),
-                  ),
-                ),
-                trailing: IconButton(
-                  tooltip: 'Remove photo',
-                  onPressed:
-                      _busy ? null : () => setState(() => _shots.remove(shot)),
-                  icon: const Icon(Icons.close),
-                ),
               ),
             if (photo != null)
               ClipRRect(
@@ -394,15 +562,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
                 OutlinedButton.icon(
                   onPressed: _busy ? null : () => _pick(ImageSource.camera),
                   icon: const Icon(Icons.photo_camera_outlined),
-                  label: Text(
-                    _punch
-                        ? (_shots.isEmpty
-                            ? 'Take store photo'
-                            : 'Add another photo')
-                        : 'Camera',
-                  ),
+                  label: const Text('Camera'),
                 ),
-                if (!_punch && !widget.issue)
+                if (!widget.issue)
                   OutlinedButton.icon(
                     onPressed: _busy ? null : () => _pick(ImageSource.gallery),
                     icon: const Icon(Icons.photo_library_outlined),
@@ -438,23 +600,9 @@ class _PromoterPhotoUploadState extends State<PromoterPhotoUpload> {
                 ),
               ),
             FilledButton(
-              onPressed:
-                  _busy || (_punch ? _shots.isEmpty : photo == null)
-                      ? null
-                      : _upload,
-              child: Text(
-                widget.issue
-                    ? 'Send report'
-                    : _punch
-                    ? 'Upload ${_shots.length == 1 ? '1 photo' : '${_shots.length} photos'}'
-                    : 'Upload photo',
-              ),
+              onPressed: _busy || photo == null ? null : _upload,
+              child: Text(widget.issue ? 'Send report' : 'Upload photo'),
             ),
-            if (widget.punchId != null)
-              TextButton(
-                onPressed: _busy ? null : () => Navigator.of(context).pop(),
-                child: const Text('Add photos later'),
-              ),
             if (_busy)
               const Padding(
                 padding: EdgeInsets.only(top: 12),

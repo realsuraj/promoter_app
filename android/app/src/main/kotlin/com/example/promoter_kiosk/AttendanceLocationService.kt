@@ -110,6 +110,32 @@ class AttendanceLocationService : Service(), LocationListener {
     private var bestFix: Location? = null
     private var nextSampleElapsed = 0L
     private val uploadWorker = Executors.newSingleThreadExecutor()
+    private var lastProblem = ""
+    private var retryReportAt = 0L
+
+    // Flutter can be suspended while the foreground service is collecting fixes.
+    private fun reportProblem(settings: JSONObject, reason: String) {
+        if (uploadWorker.isShutdown || settings.optString("uploadToken").isBlank()) return
+        val key = settings.optString("presenceId") + ":" + reason
+        val now = SystemClock.elapsedRealtime()
+        if (key == lastProblem && now < retryReportAt) return
+        lastProblem = key
+        retryReportAt = now + 120_000L
+        uploadWorker.execute {
+            try { AttendanceUploader().reportIssue(settings, reason) }
+            catch (_: Exception) { Log.w("AttendanceTracking", "Tracking issue report unavailable") }
+        }
+    }
+
+    private fun accessProblem(): String? = when {
+        ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED ->
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED)
+                "PRECISE_REQUIRED" else "PERMISSION_REQUIRED"
+        Build.VERSION.SDK_INT >= 29 && ContextCompat.checkSelfPermission(this, Manifest.permission.ACCESS_BACKGROUND_LOCATION) != PackageManager.PERMISSION_GRANTED ->
+            "BACKGROUND_PERMISSION_REQUIRED"
+        Build.VERSION.SDK_INT >= 28 && !locations.isLocationEnabled -> "GPS_DISABLED"
+        else -> null
+    }
     private val uploading = AtomicBoolean(false)
     @Volatile private var nextUploadElapsed = 0L
     private val tick = object : Runnable {
@@ -144,8 +170,14 @@ class AttendanceLocationService : Service(), LocationListener {
         } else {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
-            updateStatus("LOCATION_UNAVAILABLE")
-            showNotification("Location unavailable. Retrying; check GPS and location access.")
+            val problem = accessProblem() ?: "LOCATION_UNAVAILABLE"
+            updateStatus(problem)
+            config?.let { reportProblem(it, problem) }
+            showNotification(when (problem) {
+                "GPS_DISABLED" -> "Turn on phone location to resume attendance."
+                "LOCATION_UNAVAILABLE" -> "Location unavailable. Retrying GPS."
+                else -> "Open the app and allow precise location all the time."
+            })
         }
     }
 
@@ -167,12 +199,24 @@ class AttendanceLocationService : Service(), LocationListener {
             stopSession(next)
             return START_NOT_STICKY
         }
+        val problem = accessProblem()
+        if (problem != null && problem != "GPS_DISABLED") {
+            reportProblem(next, problem)
+            stopSession(next)
+            return START_NOT_STICKY
+        }
         notificationText = samplingMessage(next)
         val notification = notification(notificationText)
-        if (Build.VERSION.SDK_INT >= 29) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        try {
+            if (Build.VERSION.SDK_INT >= 29) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (error: SecurityException) {
+            reportProblem(next, accessProblem() ?: "SERVICE_START_FAILED")
+            stopSession(next)
+            return START_NOT_STICKY
         }
         applyConfiguration(next)
         handler.removeCallbacks(tick)
@@ -245,6 +289,11 @@ class AttendanceLocationService : Service(), LocationListener {
 
     @Suppress("MissingPermission")
     private fun requestFix() {
+        if (accessProblem() != null) {
+            bestFix = null
+            fixTimeout.run()
+            return
+        }
         acquiring = true
         requestStartedNanos = SystemClock.elapsedRealtimeNanos()
         updateStatus("ACQUIRING")
@@ -306,6 +355,7 @@ class AttendanceLocationService : Service(), LocationListener {
             finishFix()
             nextSampleElapsed = SystemClock.elapsedRealtime() + 60_000L
             updateStatus("SAVE_FAILED")
+            reportProblem(settings, "SAVE_FAILED")
             Log.e("AttendanceTracking", "Could not save GPS sample to SQLite", error)
             showNotification("App is running in background. Could not save location; retrying.")
         }
@@ -337,6 +387,9 @@ class AttendanceLocationService : Service(), LocationListener {
             } catch (error: Exception) {
                 // Acknowledged rows alone are marked synced. Offline fixes stay queued.
                 Log.w("AttendanceTracking", "Location upload deferred; saved samples will retry.")
+                handler.post {
+                    if (samePunch(config, snapshot)) reportProblem(snapshot, "UPLOAD_FAILED")
+                }
             } finally {
                 nextUploadElapsed = SystemClock.elapsedRealtime() + delay
                 uploading.set(false)

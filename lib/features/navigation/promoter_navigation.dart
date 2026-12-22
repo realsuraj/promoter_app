@@ -37,6 +37,7 @@ class _PromoterNavigationState extends State<PromoterNavigation>
   bool _photoPromptOpen = false;
   bool _wasBackgrounded = false;
   bool _starting = true;
+  bool _checkingAccess = false;
   String? _uploadedPunchId;
 
   @override
@@ -82,9 +83,16 @@ class _PromoterNavigationState extends State<PromoterNavigation>
     if (state == AppLifecycleState.resumed) {
       unawaited(_resumeTracking());
       _syncInventory();
-      if (_wasBackgrounded) unawaited(_showPunchPhotoIfNeeded());
+      if (_wasBackgrounded && !_starting && !_checkingAccess) {
+        unawaited(_checkAccessThenPhotos());
+      }
       _wasBackgrounded = false;
     }
+  }
+
+  Future<void> _checkAccessThenPhotos() async {
+    await _showLocationConsentIfNeeded(activeOnly: true);
+    if (mounted) await _showPunchPhotoIfNeeded();
   }
 
   Future<void> _showPunchPhotoIfNeeded({
@@ -176,11 +184,34 @@ class _PromoterNavigationState extends State<PromoterNavigation>
     super.dispose();
   }
 
-  Future<void> _showLocationConsentIfNeeded() async {
-    if (!mounted || await context.read<TokenStore>().locationConsentGiven()) {
-      return;
+  Future<void> _showLocationConsentIfNeeded({bool activeOnly = false}) async {
+    if (!mounted || _checkingAccess) return;
+    _checkingAccess = true;
+    try {
+      final tokens = context.read<TokenStore>();
+      final end = await tokens.punchedInShiftEnd();
+      final active = end != null && await tokens.isPunchedInFor(end);
+      if (activeOnly && !active) return;
+      final consent = await tokens.locationConsentGiven();
+      if (!mounted) return;
+      final issue =
+          active && consent
+              ? await context
+                  .read<AttendanceTrackingService>()
+                  .checkAndReportAccess()
+              : null;
+      if (consent && issue == null) return;
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      if (await showLocationConsentPrompt(context, issue: issue) &&
+          active &&
+          mounted) {
+        await _resumeTracking();
+      }
+    } on PlatformException {
+      // The tracking service retries on its next authorization check.
+    } finally {
+      _checkingAccess = false;
     }
-    if (mounted) await showLocationConsentPrompt(context);
   }
 
   @override

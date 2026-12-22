@@ -65,8 +65,12 @@ class _Api extends ApiClient {
   String? requestedLocation;
   String? requestedPromoter;
 
+  int profileRequests = 0;
   @override
-  Future<PromoterProfile> getPromoterProfile() async => profile;
+  Future<PromoterProfile> getPromoterProfile() async {
+    profileRequests++;
+    return profile;
+  }
 
   @override
   Future<AttendanceSnapshot> getAttendanceToday() async => attendanceToday;
@@ -133,6 +137,18 @@ void main() {
 
   tearDown(() => queue.close());
 
+  test('cancelling location access leaves attendance unchanged', () async {
+    tokens.offline = false;
+    api.profile = PromoterProfile.fromJson({
+      ...profile,
+      'latitude': 19.1,
+      'longitude': 72.8,
+    });
+    await service.punchIn(requestAccess: () async => false);
+    expect(api.profileRequests, 1);
+    expect(await queue.presence('online-account'), isEmpty);
+  });
+
   test(
     'only acknowledged GPS events leave the queue and sequence conflicts can retry',
     () async {
@@ -190,7 +206,7 @@ void main() {
       });
 
       await expectLater(
-        service.punchIn(),
+        service.punchIn(requestAccess: () async => true),
         throwsA(
           isA<StateError>().having(
             (error) => error.message,
@@ -199,6 +215,7 @@ void main() {
           ),
         ),
       );
+      expect(api.profileRequests, 1);
       expect(await queue.presence('online-account'), isEmpty);
     },
   );

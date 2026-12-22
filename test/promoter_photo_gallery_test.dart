@@ -73,10 +73,8 @@ void main() {
     expect(find.byType(TextField), findsNothing);
     expect(find.text('Send report'), findsNothing);
     expect(find.textContaining('GPS location'), findsOneWidget);
-    expect(
-      tester.widget<FilledButton>(find.byType(FilledButton)).onPressed,
-      isNull,
-    );
+    expect(find.text('Upload 0 photos'), findsNothing);
+    expect(find.text('Take store photo').hitTestable(), findsOneWidget);
 
     await tester.tap(find.text('Add photos later'));
     await tester.pumpAndSettle();

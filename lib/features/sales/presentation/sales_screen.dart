@@ -291,14 +291,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _loadPunchState() async {
+  Future<void> _loadPunchState({bool reconcile = true}) async {
     if (!mounted) return;
-    try {
-      await context
-          .read<AttendanceTrackingService>()
-          .reconcileAttendanceResets();
-    } catch (_) {
-      // Keep locally recorded punch state when the server is unavailable.
+    if (reconcile) {
+      try {
+        await context
+            .read<AttendanceTrackingService>()
+            .reconcileAttendanceResets();
+      } catch (_) {
+        // Keep locally recorded punch state when the server is unavailable.
+      }
     }
     final punchedInAt = await _tokens.punchedInAt();
     final shiftEnd = await _tokens.punchedInShiftEnd();
@@ -329,13 +331,16 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     setState(() => _punchBusy = true);
     try {
       final attendance = context.read<AttendanceTrackingService>();
-      await attendance.checkPunchInKiosk();
-      if (!mounted) return;
-      if (!await ensureAttendanceLocationAccess(context) || !mounted) return;
       try {
-        await attendance.punchIn();
+        await attendance.punchIn(
+          requestAccess:
+              () async =>
+                  mounted &&
+                  await ensureAttendanceLocationAccess(context) &&
+                  mounted,
+        );
       } finally {
-        await _loadPunchState();
+        await _loadPunchState(reconcile: false);
         if (mounted && _isPunchedIn) {
           setState(() => _profile = _loadLocalProfile());
           PunchInNotification(openCamera: true).dispatch(context);
