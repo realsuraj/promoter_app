@@ -1,12 +1,12 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
-import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/security/token_store.dart';
+import '../../../core/widgets/loacker_brand.dart';
 import '../../../core/widgets/loacker_page.dart';
 import '../data/inventory_counts.dart';
 import '../data/inventory_sync.dart';
@@ -26,9 +26,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final StreamSubscription<void> _changes;
   late Future<InventoryState> _inventory;
   bool _backOffice = false;
-  final PageController _stockPage = PageController();
-
-
   @override
   void initState() {
     super.initState();
@@ -148,7 +145,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: loackerPagePadding,
             children: [
-              const SizedBox(height: 12),
               for (final entry in entries.where(
                 (entry) => productId == null || entry.product.id == productId,
               ))
@@ -170,27 +166,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             ),
                   ),
                 ),
-              if (productId == null) ...[
-                SizedBox(width: double.infinity, child: SegmentedButton<bool>(segments: const [ButtonSegment(value: false, label: Text('Kiosk')), ButtonSegment(value: true, label: Text('Back office'))], selected: {_backOffice}, onSelectionChanged: (values) { final next = values.single; setState(() => _backOffice = next); },)),
-                const SizedBox(height: 12),
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(14),
-                  child: Image.asset(
-                    _backOffice
-                        ? 'assets/illustrations/inventory_back_office.png'
-                        : 'assets/illustrations/inventory_kiosk_v2.png',
-                    width: double.infinity,
-                    height: 110,
-                    fit: BoxFit.cover,
-                    cacheWidth: 1080,
-                    semanticLabel:
-                        _backOffice
-                            ? 'Mall stockroom with cartons on shelves'
-                            : 'Mall kiosk with bins of wrapped snacks',
-                    errorBuilder: (_, _, _) => const SizedBox(height: 110),
-                  ),
-                ),
-              ],
+              if (productId == null) _stockLocationCard(),
               const SizedBox(height: 12),
               if (orderedProducts.isEmpty)
                 LoackerCard(
@@ -212,6 +188,51 @@ class _InventoryScreenState extends State<InventoryScreen> {
           ),
         );
       },
+    ),
+  );
+
+  Widget _stockLocationCard() => LoackerCard(
+    padding: const EdgeInsets.all(8),
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ClipRRect(
+          borderRadius: BorderRadius.circular(11),
+          child: Image.asset(
+            _backOffice
+                ? 'assets/illustrations/inventory_back_office.png'
+                : 'assets/illustrations/inventory_kiosk_v2.png',
+            height: 88,
+            fit: BoxFit.cover,
+            cacheWidth: 1080,
+            semanticLabel:
+                _backOffice
+                    ? 'Mall stockroom with cartons on shelves'
+                    : 'Mall kiosk with bins of wrapped snacks',
+            errorBuilder: (_, _, _) => const SizedBox.shrink(),
+          ),
+        ),
+        const SizedBox(height: 8),
+        SegmentedButton<bool>(
+          segments: const [
+            ButtonSegment(value: false, label: Text('Kiosk')),
+            ButtonSegment(value: true, label: Text('Back office')),
+          ],
+          selected: {_backOffice},
+          style: SegmentedButton.styleFrom(
+            minimumSize: const Size(0, 44),
+            foregroundColor: loackerInk,
+            selectedForegroundColor: loackerRed,
+            selectedBackgroundColor: const Color(0xFFFFEDEB),
+            side: const BorderSide(color: Color(0xFFE8DBD8)),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onSelectionChanged:
+              (values) => setState(() => _backOffice = values.single),
+        ),
+      ],
     ),
   );
 
@@ -243,10 +264,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
           children: [
             Row(
               children: [
-                LoackerProductImage(
-                  imageUrl: imageUrl,
-                  size: 48,
-                  fit: BoxFit.contain,
+                Container(
+                  padding: const EdgeInsets.all(6),
+                  decoration: BoxDecoration(
+                    color: const Color(0xFFFAF6F3),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: LoackerProductImage(
+                    imageUrl: imageUrl,
+                    size: 44,
+                    fit: BoxFit.contain,
+                  ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
@@ -255,13 +283,20 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     children: [
                       Text(
                         product.name,
-                        style: Theme.of(context).textTheme.titleMedium,
+                        style: Theme.of(
+                          context,
+                        ).textTheme.titleMedium?.copyWith(
+                          color: loackerInk,
+                          fontWeight: FontWeight.w700,
+                        ),
                       ),
-                      if (product.sku.isNotEmpty)
+                      if (product.sku.isNotEmpty) ...[
+                        const SizedBox(height: 2),
                         Text(
                           product.sku,
                           style: Theme.of(context).textTheme.bodySmall,
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -272,11 +307,18 @@ class _InventoryScreenState extends State<InventoryScreen> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(
-                      'Pcs: ${NumberFormat.decimalPattern('en_IN').format(product.kioskStock)}',
-                      style: Theme.of(context).textTheme.titleSmall,
+                    child: _StockTile(
+                      label: 'Kiosk stock',
+                      value:
+                          'Pcs: ${NumberFormat.decimalPattern('en_IN').format(product.kioskStock)}',
+                      image: const Icon(
+                        Icons.storefront_outlined,
+                        size: 23,
+                        color: loackerRed,
+                      ),
                     ),
                   ),
+                  const SizedBox(width: 8),
                   TextButton.icon(
                     onPressed:
                         pending.contains(InventoryBalance.kiosk)
@@ -291,17 +333,26 @@ class _InventoryScreenState extends State<InventoryScreen> {
               ),
             ],
             if (showBackOffice) ...[
-              const SizedBox(height: 10),
-              if (showDetail)
-                Text(
+              const SizedBox(height: 12),
+              if (showDetail) ...[
+                const Text(
                   'Back office',
-                  style: Theme.of(context).textTheme.titleSmall,
+                  style: TextStyle(fontWeight: FontWeight.w600),
                 ),
+                const SizedBox(height: 6),
+              ],
               _BackOfficeStock(product: product, imageUrl: imageUrl),
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerRight,
                 child: OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: loackerRed,
+                    side: const BorderSide(color: Color(0xFFEBC4C1)),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                  ),
                   onPressed:
                       backOfficeBalances.isEmpty
                           ? null
@@ -334,7 +385,7 @@ class _BackOfficeStock extends StatelessWidget {
     final capacity = product.unitsPerBox;
     final number = NumberFormat.decimalPattern('en_IN');
     final loose = _StockTile(
-      label: '',
+      label: 'Loose pieces',
       value: '${number.format(product.looseUnits)} pcs',
       image: Row(
         mainAxisSize: MainAxisSize.min,
@@ -352,8 +403,8 @@ class _BackOfficeStock extends StatelessWidget {
     if (capacity == null) return loose;
 
     final carton = _StockTile(
-      label: '',
-      value: '${number.format(product.boxes)} cartons',
+      label: 'Cartons',
+      value: number.format(product.boxes),
       image: const _CartonImage(open: false),
     );
     return LayoutBuilder(
@@ -386,13 +437,11 @@ class _StockTile extends StatelessWidget {
     required this.label,
     required this.value,
     required this.image,
-    this.detail,
   });
 
   final String label;
   final String value;
   final Widget image;
-  final String? detail;
 
   @override
   Widget build(BuildContext context) {
@@ -400,25 +449,36 @@ class _StockTile extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.all(10),
       decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerLow,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
+        color: const Color(0xFFFAF6F3),
+        border: Border.all(color: const Color(0xFFF0E5DF)),
         borderRadius: BorderRadius.circular(12),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          SizedBox(height: 32, child: ExcludeSemantics(child: image)),
+          Row(
+            children: [
+              ExcludeSemantics(child: image),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: const Color(0xFF645951),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 6),
           Text(
             value,
-            style: theme.textTheme.titleMedium?.copyWith(
+            style: theme.textTheme.titleLarge?.copyWith(
+              color: loackerInk,
               fontWeight: FontWeight.w700,
             ),
           ),
-          if (detail case final helper?) ...[
-            const SizedBox(height: 4),
-            Text(helper, style: theme.textTheme.bodySmall),
-          ],
         ],
       ),
     );

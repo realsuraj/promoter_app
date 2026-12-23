@@ -1,4 +1,4 @@
-﻿import 'dart:async';
+import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
@@ -177,7 +177,8 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 child: LoackerPunchTile(
                   height: tileHeight,
                   filled: true,
-                  label: _punchBusy && !punchedIn ? 'Punching inâ€¦' : 'Punch In',
+                  label:
+                      _punchBusy && !punchedIn ? 'Punching inâ€¦' : 'Punch In',
                   subtitle: '00:00:00',
                   subtitleWidget:
                       punchedIn
@@ -1357,7 +1358,9 @@ class _LocationHeaderState extends State<_LocationHeader> {
   @override
   Widget build(BuildContext context) => Card(
     margin: EdgeInsets.zero,
-    elevation: 0,
+    elevation: 1,
+    shadowColor: const Color(0x23192134),
+    surfaceTintColor: Colors.transparent,
     color: Colors.white,
     clipBehavior: Clip.antiAlias,
     shape: RoundedRectangleBorder(
@@ -1367,10 +1370,24 @@ class _LocationHeaderState extends State<_LocationHeader> {
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        Container(height: 4, color: loackerRed),
-        Padding(
-          padding: EdgeInsets.all(widget.compact ? 10 : 16),
-          child: _buildIdentity(),
+        DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+              colors: [Color(0xFFFFEFEF), Color(0xFFFFFBF9)],
+            ),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(height: 5, color: loackerRed),
+              Padding(
+                padding: EdgeInsets.all(widget.compact ? 12 : 16),
+                child: _buildIdentity(),
+              ),
+            ],
+          ),
         ),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -1407,27 +1424,28 @@ class _LocationHeaderState extends State<_LocationHeader> {
       if (!snapshot.hasData) {
         return ShimmerLoading(
           label: 'Loading working location',
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          child: Row(
             children: [
-              Row(
-                children: [
-                  ShimmerBar(
-                    width: widget.compact ? 36 : 46,
-                    height: widget.compact ? 36 : 46,
-                    radius: 24,
-                  ),
-                  const SizedBox(width: 12),
-                  const Expanded(
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: ShimmerBar(width: 150, height: 24),
-                    ),
-                  ),
-                ],
+              ShimmerBar(
+                width: widget.compact ? 62 : 78,
+                height: widget.compact ? 80 : 100,
+                radius: 10,
               ),
-              const SizedBox(height: 10),
-              ShimmerBar(height: widget.compact ? 100 : 142, radius: 16),
+              const SizedBox(width: 12),
+              const Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    ShimmerBar(width: 54, height: 11),
+                    SizedBox(height: 5),
+                    ShimmerBar(width: 150, height: 21),
+                    SizedBox(height: 8),
+                    ShimmerBar(width: 125, height: 14),
+                    SizedBox(height: 5),
+                    ShimmerBar(width: 100, height: 13),
+                  ],
+                ),
+              ),
             ],
           ),
         );
@@ -1453,6 +1471,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
               constraints: const BoxConstraints.tightFor(width: 30, height: 30),
               padding: const EdgeInsets.all(6),
               style: IconButton.styleFrom(
+                backgroundColor: Colors.white,
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               onPressed: _findingCoordinates ? null : _openKioskLocation,

@@ -190,22 +190,29 @@ class _LoackerGreetingState extends State<LoackerGreeting> {
         future: _photo,
         builder:
             (context, snapshot) => Container(
-              width: widget.compact ? 56 : 72,
-              height: widget.compact ? 72 : 90,
+              width: widget.compact ? 62 : 78,
+              height: widget.compact ? 80 : 100,
+              padding: const EdgeInsets.all(3),
               clipBehavior: Clip.antiAlias,
               decoration: BoxDecoration(
-                color: const Color(0xFFFFE8E9),
-                borderRadius: BorderRadius.circular(9),
-                border: Border.all(color: const Color(0xFFF3D5D8)),
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: const Color(0xFFE9C8C8)),
               ),
-              child:
-                  snapshot.hasData
-                      ? Image.memory(snapshot.data!, fit: BoxFit.cover)
-                      : Icon(
-                        Icons.person,
-                        size: widget.compact ? 34 : 42,
-                        color: loackerRed,
-                      ),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(6),
+                child: ColoredBox(
+                  color: const Color(0xFFFBE5E6),
+                  child:
+                      snapshot.hasData
+                          ? Image.memory(snapshot.data!, fit: BoxFit.cover)
+                          : Icon(
+                            Icons.person,
+                            size: widget.compact ? 34 : 42,
+                            color: loackerRed,
+                          ),
+                ),
+              ),
             ),
       ),
       SizedBox(width: widget.compact ? 10 : 14),
@@ -214,24 +221,40 @@ class _LoackerGreetingState extends State<LoackerGreeting> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(
-                  child: Text(
-                    'Hello, ${widget.name}',
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      fontSize: widget.compact ? 17 : 21,
-                      fontWeight: FontWeight.w700,
-                      color: loackerInk,
-                      height: 1.15,
-                    ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Promoter',
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.w700,
+                          letterSpacing: .6,
+                          color: loackerRed,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        'Hello, ${widget.name}',
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: widget.compact ? 17 : 21,
+                          fontWeight: FontWeight.w700,
+                          color: loackerInk,
+                          height: 1.15,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
                 widget.trailing,
               ],
             ),
-            const SizedBox(height: 5),
+            const SizedBox(height: 8),
             widget.details,
           ],
         ),

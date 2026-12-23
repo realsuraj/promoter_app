@@ -1,4 +1,4 @@
-﻿import 'dart:math' as math;
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -110,7 +110,7 @@ class LoackerSplash extends StatelessWidget {
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
     value: SystemUiOverlayStyle.light.copyWith(
       statusBarColor: Colors.transparent,
-      systemNavigationBarColor: const Color(0xFFAC0917),
+      systemNavigationBarColor: const Color(0xFF98060A),
     ),
     child: Scaffold(
       body: DecoratedBox(
@@ -118,8 +118,8 @@ class LoackerSplash extends StatelessWidget {
           gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFFA90615), Color(0xFFE51A24), Color(0xFFA70513)],
-            stops: [0, .46, 1],
+            colors: [Color(0xFF98060A), Color(0xFFD6000D), Color(0xFF9C060B)],
+            stops: [0, .55, 1],
           ),
         ),
         child: LayoutBuilder(
@@ -127,25 +127,31 @@ class LoackerSplash extends StatelessWidget {
             final w = bounds.maxWidth;
             final h = bounds.maxHeight;
             final wide = w > h * 1.2;
-            final logoWidth = math.min(
-              w * (wide ? .36 : .8),
-              h * (wide ? 1.1 : .51),
-            );
+            final waferWidth = math.min(w * .90, h * (wide ? .65 : .58));
             return Stack(
               fit: StackFit.expand,
               children: [
                 Positioned(
-                  top: h * (wide ? .10 : .355),
-                  left: wide ? w * .5 : 0,
+                  top: h * (wide ? .13 : .245),
+                  left: 0,
                   right: 0,
-                  height: h * (wide ? .6 : .27),
-                  child: const LoackerLandscape(),
+                  height: h * (wide ? .53 : .35),
+                  child: const CustomPaint(
+                    foregroundPainter: _SplashLandscapeTrim(),
+                    child: ClipPath(
+                      clipper: _SplashLandscapeClipper(),
+                      child: LoackerLandscape(fit: BoxFit.fill),
+                    ),
+                  ),
+                ),
+                const Positioned.fill(
+                  child: CustomPaint(painter: _SplashRibbons()),
                 ),
                 Positioned(
-                  top: h * (wide ? .46 : .515),
-                  left: w * (wide ? .52 : .035),
-                  right: w * .035,
-                  height: h * (wide ? .4 : .225),
+                  top: h * (wide ? .36 : .422),
+                  left: (w - waferWidth) / 2,
+                  width: waferWidth,
+                  height: h * (wide ? .40 : .29),
                   child: Image.asset(
                     'assets/loacker/wafers.png',
                     fit: BoxFit.contain,
@@ -153,24 +159,16 @@ class LoackerSplash extends StatelessWidget {
                   ),
                 ),
                 Positioned(
-                  top: h * .91,
-                  left: (w * (wide ? .5 : 1) - 80) / 2,
-                  width: 80,
-                  child: ClipRRect(
-                    borderRadius: BorderRadius.circular(3),
-                    child: const LinearProgressIndicator(
-                      minHeight: 3,
-                      backgroundColor: Color(0x55FFFFFF),
-                      color: Colors.white,
-                    ),
+                  top: h * .845,
+                  left: (w - 84) / 2,
+                  width: 84,
+                  child: const LinearProgressIndicator(
+                    minHeight: 4,
+                    borderRadius: BorderRadius.all(Radius.circular(2)),
+                    color: Colors.white,
+                    backgroundColor: Color(0x59FFFFFF),
+                    semanticsLabel: 'Loading',
                   ),
-                ),
-                Positioned(
-                  bottom: -1,
-                  left: 0,
-                  right: 0,
-                  height: h * .08,
-                  child: const LoackerWaves(),
                 ),
               ],
             );
@@ -179,6 +177,82 @@ class LoackerSplash extends StatelessWidget {
       ),
     ),
   );
+}
+
+Path _splashLandscapeEdge(Size size) =>
+    Path()
+      ..moveTo(0, size.height * .98)
+      ..cubicTo(
+        size.width * .36,
+        size.height * .92,
+        size.width * .72,
+        size.height * .87,
+        size.width,
+        size.height * .83,
+      );
+
+class _SplashLandscapeClipper extends CustomClipper<Path> {
+  const _SplashLandscapeClipper();
+
+  @override
+  Path getClip(Size size) =>
+      _splashLandscapeEdge(size)
+        ..lineTo(size.width, 0)
+        ..lineTo(0, 0)
+        ..close();
+
+  @override
+  bool shouldReclip(_SplashLandscapeClipper oldClipper) => false;
+}
+
+class _SplashLandscapeTrim extends CustomPainter {
+  const _SplashLandscapeTrim();
+
+  @override
+  void paint(Canvas canvas, Size size) => canvas.drawPath(
+    _splashLandscapeEdge(size),
+    Paint()
+      ..color = const Color(0xFFF4BD72)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2,
+  );
+
+  @override
+  bool shouldRepaint(_SplashLandscapeTrim oldDelegate) => false;
+}
+
+class _SplashRibbons extends CustomPainter {
+  const _SplashRibbons();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final w = size.width;
+    final h = size.height;
+    final top =
+        Path()
+          ..moveTo(0, h * .134)
+          ..cubicTo(w * .12, h * .17, w * .48, h * .05, w * .81, 0)
+          ..cubicTo(w * .47, h * .056, w * .14, h * .16, 0, h * .192)
+          ..close();
+    final bottom =
+        Path()
+          ..moveTo(0, h * .902)
+          ..cubicTo(w * .30, h * .974, w * .64, h * .919, w, h * .822)
+          ..lineTo(w, h * .876)
+          ..cubicTo(w * .68, h * .904, w * .46, h * 1.016, 0, h * .905)
+          ..close();
+
+    final gold =
+        Paint()
+          ..shader = const LinearGradient(
+            colors: [Color(0xFFFFB44E), Color(0xFFFFEBBE), Color(0xFFFFB04A)],
+          ).createShader(Offset.zero & size);
+    canvas.drawPath(top, gold);
+    canvas.drawPath(bottom, gold);
+  }
+
+  @override
+  bool shouldRepaint(_SplashRibbons oldDelegate) => false;
 }
 
 class LoackerLoginLayout extends StatelessWidget {

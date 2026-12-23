@@ -237,11 +237,12 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(find.text('Assorted pack'), 60);
       expect(
         tester.getTopLeft(find.text('Cocoa & Milk')).dy,
         lessThan(tester.getTopLeft(find.text('Assorted pack')).dy),
       );
-      await tester.tap(find.text('Products'));
+      router.go('/inventory/products');
       await tester.pumpAndSettle();
       expect(find.text('Kiosk stock: 8 minis'), findsOneWidget);
       expect(find.textContaining('20 pcs'), findsOneWidget);
@@ -263,8 +264,8 @@ void main() {
       await tester.tap(find.text('Save count'));
       await tester.pumpAndSettle();
       expect(api.saves, 1);
-      expect(find.text('14 minis'), findsOneWidget);
-      await tester.tap(find.byTooltip('Back to products'));
+      expect(find.text('14 pcs'), findsOneWidget);
+      router.pop();
       await tester.pumpAndSettle();
       expect(find.textContaining('14 pcs'), findsOneWidget);
     },
@@ -277,11 +278,10 @@ void main() {
     expect(find.text('Cocoa & Milk'), findsOneWidget);
     expect(find.text('Cremkakao'), findsNothing);
     expect(find.text('Pcs: 8'), findsOneWidget);
-    expect(find.text('Carton'), findsOneWidget);
-    expect(find.text('1 carton has 430 pcs'), findsOneWidget);
+    expect(find.text('Cartons'), findsOneWidget);
     expect(find.text('2'), findsOneWidget);
-    expect(find.text('20 minis'), findsOneWidget);
-    expect(find.text('Loose minis'), findsOneWidget);
+    expect(find.text('20 pcs'), findsOneWidget);
+    expect(find.text('Loose pieces'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Edit'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey(InventoryBalance.kiosk)), findsOneWidget);
@@ -305,10 +305,16 @@ void main() {
       find.text('Leave a field blank to keep its current count.'),
       findsNothing,
     );
-    expect(find.text('Cartons'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.text('Cartons'),
+      ),
+      findsOneWidget,
+    );
     final looseField = find.byKey(const ValueKey(InventoryBalance.loose));
     expect(
-      find.descendant(of: looseField, matching: find.text('Loose minis')),
+      find.descendant(of: looseField, matching: find.text('Pcs')),
       findsOneWidget,
     );
     expect(
@@ -361,7 +367,7 @@ void main() {
       await tester.tap(find.text('Save count of 0'));
       await tester.pumpAndSettle();
       expect(api.saves, 1);
-      expect(find.text('0 minis'), findsOneWidget);
+      expect(find.text('0 pcs'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
     },
   );
