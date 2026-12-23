@@ -37,8 +37,15 @@ class _InventoryApi extends ApiClient {
       InventorySnapshot.fromJson({
         'locationId': 'powai',
         'locationName': 'Powai Freshpik Mumbai',
-        'mondayOnly': !canUpdate,
-        'canUpdate': canUpdate,
+        'schedule': {
+          'frequency': canUpdate ? 'DAILY' : 'WEEKLY',
+          'weekday':
+              DateTime.now()
+                  .toUtc()
+                  .add(const Duration(hours: 29, minutes: 30))
+                  .weekday,
+          'monthDay': 1,
+        },
         'products': [
           {
             'id': 'pack',
@@ -373,9 +380,7 @@ void main() {
     },
   );
 
-  testWidgets('legacy Monday settings do not disable inventory editing', (
-    tester,
-  ) async {
+  testWidgets('scheduled inventory locks both stock screens', (tester) async {
     final kioskBanner = await tester.runAsync(
       () => rootBundle.load('assets/illustrations/inventory_kiosk_v2.png'),
     );
@@ -395,7 +400,8 @@ void main() {
       findsNothing,
     );
     final kioskButton = find.widgetWithText(TextButton, 'Edit').first;
-    expect(tester.widget<TextButton>(kioskButton).onPressed, isNotNull);
+    expect(tester.widget<TextButton>(kioskButton).onPressed, isNull);
+    expect(find.textContaining('SEALED UNTIL'), findsOneWidget);
     await tester.pumpWidget(const SizedBox.shrink());
     await _openInventory(tester, false, backOffice: true);
     expect(find.text('Pcs: 8'), findsNothing);
@@ -408,6 +414,7 @@ void main() {
       findsOneWidget,
     );
     final button = find.widgetWithText(OutlinedButton, 'Edit').first;
-    expect(tester.widget<OutlinedButton>(button).onPressed, isNotNull);
+    expect(tester.widget<OutlinedButton>(button).onPressed, isNull);
+    expect(find.textContaining('SEALED UNTIL'), findsOneWidget);
   });
 }

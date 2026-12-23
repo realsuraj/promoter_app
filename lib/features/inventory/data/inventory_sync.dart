@@ -83,6 +83,13 @@ class InventorySync {
     if (await _owner() != owner)
       throw StateError('Your session changed. Reopen inventory.');
     final storage = await queue;
+    final cached = await storage.readSnapshot(owner, _snapshotKey);
+    if (cached is Map<String, dynamic> &&
+        !InventorySnapshot.fromJson(cached).canUpdate) {
+      throw StateError(
+        'Inventory updates are locked until the next scheduled date.',
+      );
+    }
     if (entries.any((entry) => entry.balance == InventoryBalance.kiosk) &&
         (await storage.pending(owner)).isNotEmpty) {
       throw StateError('Sync pending sales before counting kiosk stock.');

@@ -224,15 +224,17 @@ class LoackerCard extends StatelessWidget {
     required this.child,
     this.padding = const EdgeInsets.all(14),
     this.color = Colors.white,
+    this.clipBehavior = Clip.antiAlias,
   });
 
   final Widget child;
   final EdgeInsetsGeometry padding;
   final Color color;
+  final Clip clipBehavior;
 
   @override
   Widget build(BuildContext context) => Container(
-    clipBehavior: Clip.antiAlias,
+    clipBehavior: clipBehavior,
     decoration: BoxDecoration(
       color: color,
       borderRadius: BorderRadius.circular(17),

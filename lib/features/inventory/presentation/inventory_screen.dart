@@ -26,6 +26,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final InventorySync _sync;
   late final StreamSubscription<void> _changes;
   late Future<InventoryState> _inventory;
+  Timer? _scheduleRefresh;
   @override
   void initState() {
     super.initState();
@@ -38,10 +39,14 @@ class _InventoryScreenState extends State<InventoryScreen> {
         });
     });
     unawaited(_refresh());
+    _scheduleRefresh = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) unawaited(_refresh());
+    });
   }
 
   @override
   void dispose() {
+    _scheduleRefresh?.cancel();
     unawaited(_changes.cancel());
     super.dispose();
   }
@@ -65,6 +70,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
     Set<InventoryBalance> balances, {
     String? imageUrl,
   }) async {
+    if (!inventory.canUpdate) return;
     final owner = await context.read<TokenStore>().userId();
     if (!mounted || owner == null) return;
 
@@ -175,7 +181,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             ),
                   ),
                 ),
-              if (productId == null) _stockLocationCard(),
+              if (productId == null) _stockLocationCard(inventory),
               const SizedBox(height: 12),
               if (orderedProducts.isEmpty)
                 LoackerCard(
@@ -200,7 +206,47 @@ class _InventoryScreenState extends State<InventoryScreen> {
     ),
   );
 
-  Widget _stockLocationCard() => LoackerCard(
+  Widget _lockBadge(InventorySnapshot inventory) {
+    final date = inventory.schedule.nextUpdateDate;
+    final label =
+        inventory.schedule.frequency == 'WEEKLY'
+            ? DateFormat('EEEE').format(date)
+            : DateFormat('d MMM').format(date);
+    return Container(
+      width: 118,
+      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
+      color: Colors.white,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(height: 1.5, color: loackerRed),
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 2),
+            child: FittedBox(
+              fit: BoxFit.scaleDown,
+              alignment: Alignment.centerLeft,
+              child: Text(
+                'SEAL TO ${label.toUpperCase()}',
+                maxLines: 1,
+                style: const TextStyle(
+                  color: loackerRed,
+                  fontFamily: 'sans-serif-condensed',
+                  fontWeight: FontWeight.w900,
+                  fontSize: 14,
+                  letterSpacing: 0.35,
+                  height: 1.05,
+                ),
+              ),
+            ),
+          ),
+          Container(height: 1.5, color: loackerRed),
+        ],
+      ),
+    );
+  }
+
+  Widget _stockLocationCard(InventorySnapshot inventory) => LoackerCard(
     padding: const EdgeInsets.all(8),
     child: ClipRRect(
       borderRadius: BorderRadius.circular(11),
@@ -244,7 +290,13 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: LoackerCard(
-        child: Column(
+        clipBehavior: Clip.none,
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            Padding(
+              padding: EdgeInsets.only(top: inventory.canUpdate ? 0 : 32),
+              child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             Row(
@@ -306,7 +358,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   const SizedBox(width: 8),
                   TextButton.icon(
                     onPressed:
-                        pending.contains(InventoryBalance.kiosk)
+                        !inventory.canUpdate ||
+                                pending.contains(InventoryBalance.kiosk)
                             ? null
                             : () => _edit(inventory, product, {
                               InventoryBalance.kiosk,
@@ -339,7 +392,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                     ),
                   ),
                   onPressed:
-                      backOfficeBalances.isEmpty
+                      !inventory.canUpdate || backOfficeBalances.isEmpty
                           ? null
                           : () => _edit(
                             inventory,
@@ -352,6 +405,19 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 ),
               ),
             ],
+              ],
+            ),
+            ),
+            if (!inventory.canUpdate)
+              Positioned(
+                left: -20,
+                top: 15,
+                child: Transform.rotate(
+                  angle: -0.78,
+                  alignment: Alignment.center,
+                  child: _lockBadge(inventory),
+                ),
+              ),
           ],
         ),
       ),
