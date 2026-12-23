@@ -57,6 +57,7 @@ class _LoginScreenState extends State<LoginScreen> {
               child: ColoredBox(
                 color: loackerPaper,
                 child: LoackerLoginLayout(
+                  employeeLogin: _role == 'EMPLOYEE',
                   title:
                       _role == 'EMPLOYEE' ? 'Employee Login' : 'Promoter Login',
                   form: _signInForm(

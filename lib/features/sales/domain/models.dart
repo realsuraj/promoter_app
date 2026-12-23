@@ -1,10 +1,15 @@
 import 'dart:convert';
 
 class SalesSummary {
-  const SalesSummary({required this.todayRevenue, required this.unitsSold});
+  const SalesSummary({
+    required this.todayRevenue,
+    required this.unitsSold,
+    this.incentiveAmount,
+  });
 
   final double todayRevenue;
   final int unitsSold;
+  final double? incentiveAmount;
 
   factory SalesSummary.fromJson(Map<String, dynamic> json) => SalesSummary(
     todayRevenue: (json['todayRevenue'] as num?)?.toDouble() ?? 0,

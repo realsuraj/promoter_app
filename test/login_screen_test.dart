@@ -164,6 +164,13 @@ void main() {
     tester,
   ) async {
     final repository = await _openLogin(tester, const Size(390, 844));
+    final kioskLogo = find.byWidgetPredicate(
+      (widget) =>
+          widget is Image &&
+          widget.image ==
+              const AssetImage('assets/branding/udi_kiosk_logo.png'),
+    );
+    expect(kioskLogo, findsOneWidget);
     await tester.tap(find.byType(DropdownButtonFormField<String>));
     await tester.pumpAndSettle();
     expect(find.text('ASM'), findsNothing);
@@ -171,6 +178,16 @@ void main() {
     await tester.tap(find.text('Employee').last);
     await tester.pumpAndSettle();
     expect(find.text('Employee Login'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is Image &&
+            widget.image ==
+                const AssetImage('assets/branding/udi_employer_logo.png'),
+      ),
+      findsOneWidget,
+    );
+    expect(kioskLogo, findsNothing);
     expect(find.text('Offline Access'), findsNothing);
     await tester.enterText(find.byType(TextField).first, 'store-user');
     await tester.enterText(find.byType(TextField).last, 'secret-password');

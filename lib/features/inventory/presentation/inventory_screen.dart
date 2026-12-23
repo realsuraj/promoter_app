@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
 import '../../../core/security/token_store.dart';
@@ -282,80 +283,213 @@ class _InventoryScreenState extends State<InventoryScreen> {
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
       child: LoackerCard(
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            LoackerProductImage(
-              imageUrl: imageUrl,
-              size: 62,
-              fit: BoxFit.contain,
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    product.name,
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  if (product.sku.isNotEmpty) Text(product.sku),
-                  const SizedBox(height: 8),
-                  if (showDetail || !_backOffice)
-                    Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            'Kiosk ${product.unit}: ${product.kioskStock}',
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed:
-                              !pending.contains(InventoryBalance.kiosk)
-                                  ? () => _edit(inventory, product, {
-                                    InventoryBalance.kiosk,
-                                  }, imageUrl: imageUrl)
-                                  : null,
-                          icon: const Icon(Icons.edit_outlined, size: 16),
-                          label: const Text('Edit'),
-                        ),
-                      ],
-                    ),
-                  if (showBackOffice) ...[
-                    if (showDetail) ...[
-                      const SizedBox(height: 8),
-                      const Text('Back office'),
-                    ],
-                    if (product.unitsPerBox case final int size) ...[
-                      Text('Cartons: ${product.boxes}'),
-                      Text('$size ${product.unit} per carton'),
-                    ],
-                    Text('Pcs: ${product.looseUnits}'),
-                    Align(
-                      alignment: Alignment.centerRight,
-                      child: OutlinedButton.icon(
-                        onPressed:
-                            backOfficeBalances.isNotEmpty
-                                ? () => _edit(
-                                  inventory,
-                                  product,
-                                  backOfficeBalances,
-                                  imageUrl: imageUrl,
-                                )
-                                : null,
-                        icon: const Icon(Icons.edit_outlined, size: 16),
-                        label: const Text('Edit'),
+            Row(
+              children: [
+                LoackerProductImage(
+                  imageUrl: imageUrl,
+                  size: 48,
+                  fit: BoxFit.contain,
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        product.name,
+                        style: Theme.of(context).textTheme.titleMedium,
                       ),
+                      if (product.sku.isNotEmpty)
+                        Text(
+                          product.sku,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+            if (showDetail || !_backOffice) ...[
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Pcs: ${NumberFormat.decimalPattern('en_IN').format(product.kioskStock)}',
+                      style: Theme.of(context).textTheme.titleSmall,
                     ),
-                  ],
+                  ),
+                  TextButton.icon(
+                    onPressed:
+                        pending.contains(InventoryBalance.kiosk)
+                            ? null
+                            : () => _edit(inventory, product, {
+                              InventoryBalance.kiosk,
+                            }, imageUrl: imageUrl),
+                    icon: const Icon(Icons.edit_outlined, size: 16),
+                    label: const Text('Edit'),
+                  ),
                 ],
               ),
-            ),
+            ],
+            if (showBackOffice) ...[
+              const SizedBox(height: 10),
+              if (showDetail)
+                Text(
+                  'Back office',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              _BackOfficeStock(product: product, imageUrl: imageUrl),
+              const SizedBox(height: 8),
+              Align(
+                alignment: Alignment.centerRight,
+                child: OutlinedButton.icon(
+                  onPressed:
+                      backOfficeBalances.isEmpty
+                          ? null
+                          : () => _edit(
+                            inventory,
+                            product,
+                            backOfficeBalances,
+                            imageUrl: imageUrl,
+                          ),
+                  icon: const Icon(Icons.edit_outlined, size: 16),
+                  label: const Text('Edit'),
+                ),
+              ),
+            ],
           ],
         ),
       ),
     );
   }
+}
+
+class _BackOfficeStock extends StatelessWidget {
+  const _BackOfficeStock({required this.product, this.imageUrl});
+
+  final InventoryProduct product;
+  final String? imageUrl;
+
+  @override
+  Widget build(BuildContext context) {
+    final capacity = product.unitsPerBox;
+    final number = NumberFormat.decimalPattern('en_IN');
+    final loose = _StockTile(
+      label: product.isMini ? 'Loose minis' : 'Loose pieces',
+      value: '${number.format(product.looseUnits)} ${product.unit}',
+      image: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const _CartonImage(open: true),
+          const SizedBox(width: 4),
+          LoackerProductImage(
+            imageUrl: imageUrl,
+            size: 28,
+            fit: BoxFit.contain,
+          ),
+        ],
+      ),
+    );
+    if (capacity == null) return loose;
+
+    final carton = _StockTile(
+      label: 'Carton',
+      value: number.format(product.boxes),
+      detail: '1 carton has ${number.format(capacity)} pcs',
+      image: const _CartonImage(open: false),
+    );
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        const gap = 8.0;
+        if (constraints.maxWidth < 240 ||
+            MediaQuery.textScalerOf(context).scale(14) > 21) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [carton, const SizedBox(height: gap), loose],
+          );
+        }
+        return IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: carton),
+              const SizedBox(width: gap),
+              Expanded(child: loose),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _StockTile extends StatelessWidget {
+  const _StockTile({
+    required this.label,
+    required this.value,
+    required this.image,
+    this.detail,
+  });
+
+  final String label;
+  final String value;
+  final Widget image;
+  final String? detail;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerLow,
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(height: 32, child: ExcludeSemantics(child: image)),
+          const SizedBox(height: 6),
+          Text(label, style: theme.textTheme.labelMedium),
+          const SizedBox(height: 2),
+          Text(
+            value,
+            style: theme.textTheme.titleMedium?.copyWith(
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+          if (detail case final helper?) ...[
+            const SizedBox(height: 4),
+            Text(helper, style: theme.textTheme.bodySmall),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+class _CartonImage extends StatelessWidget {
+  const _CartonImage({required this.open});
+
+  final bool open;
+
+  @override
+  Widget build(BuildContext context) => Image.asset(
+    open
+        ? 'assets/illustrations/inventory_open_carton.png'
+        : 'assets/illustrations/inventory_carton.png',
+    width: 30,
+    height: 32,
+    fit: BoxFit.contain,
+    cacheWidth: 96,
+    semanticLabel: open ? 'Open carton' : 'Cardboard carton',
+    errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined),
+  );
 }
 
 class _CountDialog extends StatefulWidget {
@@ -425,28 +559,16 @@ class _CountDialogState extends State<_CountDialog> {
     };
   }
 
-  Widget _cartonImage({required bool open}) => Image.asset(
-    open
-        ? 'assets/illustrations/inventory_open_carton.png'
-        : 'assets/illustrations/inventory_carton.png',
-    width: 30,
-    height: 32,
-    fit: BoxFit.contain,
-    cacheWidth: 96,
-    semanticLabel: open ? 'Open carton' : 'Cardboard carton',
-    errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined),
-  );
-
   Widget _countIcon(InventoryBalance balance) => Padding(
     padding: const EdgeInsets.all(8),
     child:
         balance == InventoryBalance.boxes
-            ? _cartonImage(open: false)
+            ? const _CartonImage(open: false)
             : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
                 if (balance == InventoryBalance.loose) ...[
-                  _cartonImage(open: true),
+                  const _CartonImage(open: true),
                   const SizedBox(width: 5),
                 ],
                 LoackerProductImage(

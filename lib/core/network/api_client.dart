@@ -212,6 +212,15 @@ class ApiClient {
     return AuthTokens.fromJson(response.data!);
   }
 
+  Future<double> getCurrentIncentive() async {
+    final response = await _dio.get<List<dynamic>>('/promoter/incentives');
+    return (response.data ?? []).fold<double>(
+      0,
+      (total, item) =>
+          total + ((item['earned_amount'] as num?)?.toDouble() ?? 0),
+    );
+  }
+
   Future<SalesSummary> getSummary() async {
     final response = await _dio.get<Map<String, dynamic>>(
       '/promoter/dashboard',
@@ -469,10 +478,14 @@ class ApiClient {
   Future<String> recordSaleItems({
     required List<Map<String, Object>> items,
     required String idempotencyKey,
+    DateTime? createdAt,
   }) async {
     final response = await _dio.post<Map<String, dynamic>>(
       '/sales',
-      data: {'items': items},
+      data: {
+        'items': items,
+        if (createdAt != null) 'createdAt': createdAt.toUtc().toIso8601String(),
+      },
       options: Options(headers: {'Idempotency-Key': idempotencyKey}),
     );
     return response.data!['transactionId'] as String;

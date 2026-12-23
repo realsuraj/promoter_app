@@ -252,7 +252,7 @@ void main() {
       await tester.tap(find.text('Cocoa & Milk'));
       await tester.pumpAndSettle();
       expect(find.text('Cremkakao'), findsNothing);
-      expect(find.text('Kiosk minis: 8'), findsOneWidget);
+      expect(find.text('Pcs: 8'), findsOneWidget);
       await tester.tap(find.widgetWithText(OutlinedButton, 'Edit'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -263,7 +263,7 @@ void main() {
       await tester.tap(find.text('Save count'));
       await tester.pumpAndSettle();
       expect(api.saves, 1);
-      expect(find.text('Pcs: 14'), findsOneWidget);
+      expect(find.text('14 minis'), findsOneWidget);
       await tester.tap(find.byTooltip('Back to products'));
       await tester.pumpAndSettle();
       expect(find.textContaining('14 pcs'), findsOneWidget);
@@ -276,9 +276,12 @@ void main() {
     await _openInventory(tester, true, productId: 'mini');
     expect(find.text('Cocoa & Milk'), findsOneWidget);
     expect(find.text('Cremkakao'), findsNothing);
-    expect(find.text('Kiosk minis: 8'), findsOneWidget);
-    expect(find.text('Cartons: 2'), findsOneWidget);
-    expect(find.text('Pcs: 20'), findsOneWidget);
+    expect(find.text('Pcs: 8'), findsOneWidget);
+    expect(find.text('Carton'), findsOneWidget);
+    expect(find.text('1 carton has 430 pcs'), findsOneWidget);
+    expect(find.text('2'), findsOneWidget);
+    expect(find.text('20 minis'), findsOneWidget);
+    expect(find.text('Loose minis'), findsOneWidget);
     await tester.tap(find.widgetWithText(TextButton, 'Edit'));
     await tester.pumpAndSettle();
     expect(find.byKey(const ValueKey(InventoryBalance.kiosk)), findsOneWidget);
@@ -289,9 +292,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Entry inventory'), findsOneWidget);
     expect(
-      find.byWidgetPredicate(
-        (widget) =>
-            widget is Image && widget.semanticLabel == 'Cardboard carton',
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byWidgetPredicate(
+          (widget) =>
+              widget is Image && widget.semanticLabel == 'Cardboard carton',
+        ),
       ),
       findsOneWidget,
     );
@@ -300,8 +306,11 @@ void main() {
       findsNothing,
     );
     expect(find.text('Cartons'), findsOneWidget);
-    expect(find.text('Loose minis'), findsOneWidget);
     final looseField = find.byKey(const ValueKey(InventoryBalance.loose));
+    expect(
+      find.descendant(of: looseField, matching: find.text('Loose minis')),
+      findsOneWidget,
+    );
     expect(
       find.descendant(
         of: looseField,
@@ -352,8 +361,8 @@ void main() {
       await tester.tap(find.text('Save count of 0'));
       await tester.pumpAndSettle();
       expect(api.saves, 1);
-      expect(find.text('Pcs: 0'), findsOneWidget);
-      expect(find.text('Cartons: 2'), findsOneWidget);
+      expect(find.text('0 minis'), findsOneWidget);
+      expect(find.text('2'), findsOneWidget);
     },
   );
 
@@ -373,7 +382,7 @@ void main() {
       ),
       findsOneWidget,
     );
-    expect(find.text('Kiosk minis: 8'), findsOneWidget);
+    expect(find.text('Pcs: 8'), findsOneWidget);
     expect(
       find.text('Promoter counts can be saved on Mondays (IST).'),
       findsNothing,

@@ -103,6 +103,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
         unawaited(_refreshAndSync());
       } else {
         unawaited(_checkCoordinateApproval());
+        if (mounted) setState(() => _summary = _loadLocalSummary());
       }
     });
     unawaited(_checkConnectivity().then((_) => _initializeScreen()));
@@ -452,7 +453,22 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
       return const SalesSummary(todayRevenue: 0, unitsSold: 0);
     }
     final queue = await _offlineQueue;
-    return queue.todaySummary(ownerId);
+    final summary = await queue.todaySummary(ownerId);
+    double? incentive;
+    if (_hasNetwork && !_isOfflineMode) {
+      try {
+        incentive = await _api.getCurrentIncentive().timeout(
+          const Duration(seconds: 5),
+        );
+      } catch (_) {
+        // Incentives require confirmed server sales.
+      }
+    }
+    return SalesSummary(
+      todayRevenue: summary.todayRevenue,
+      unitsSold: summary.unitsSold,
+      incentiveAmount: incentive,
+    );
   }
 
   Future<void> _syncQueuedSales() async {
@@ -479,6 +495,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
           final serverTransactionId = await _api.recordSaleItems(
             items: _serverItems(sale.items),
             idempotencyKey: sale.idempotencyKey,
+            createdAt: sale.createdAt,
           );
           await queue.markSynced(
             sale.idempotencyKey,
@@ -1761,7 +1778,7 @@ class _SummarySection extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const Text(
-                        "Today's Sales",
+                        "Current Incentives",
                         style: TextStyle(
                           fontSize: 12,
                           color: Color(0xFF6E7181),
@@ -1770,7 +1787,9 @@ class _SummarySection extends StatelessWidget {
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        money.format(summary.todayRevenue),
+                        summary.incentiveAmount == null
+                            ? 'Unavailable'
+                            : money.format(summary.incentiveAmount),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -1793,7 +1812,7 @@ class _SummarySection extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const Text('Units', style: TextStyle(fontSize: 12)),
+                    const Text('Units today', style: TextStyle(fontSize: 12)),
                   ],
                 ),
               ],

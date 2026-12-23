@@ -192,9 +192,11 @@ class LoackerLoginLayout extends StatelessWidget {
     super.key,
     required this.form,
     this.title = "Promoter Login",
+    this.employeeLogin = false,
   });
   final Widget form;
   final String title;
+  final bool employeeLogin;
 
   @override
   Widget build(BuildContext context) => LayoutBuilder(
@@ -257,13 +259,18 @@ class LoackerLoginLayout extends StatelessWidget {
                 left: 0,
                 right: 0,
                 child: Center(
-                  child: UdiEmployerLogo(
+                  child: Image.asset(
+                    employeeLogin
+                        ? 'assets/branding/udi_employer_logo.png'
+                        : 'assets/branding/udi_kiosk_logo.png',
                     width: math.min(
                       side
                           ? bounds.maxWidth * .36
                           : math.min(bounds.maxWidth * .76, height * 1.55),
                       320,
                     ),
+                    fit: BoxFit.contain,
+                    semanticLabel: employeeLogin ? 'UDI Employer' : 'UDI Kiosk',
                   ),
                 ),
               ),
