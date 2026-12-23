@@ -1,4 +1,4 @@
-import 'dart:math' as math;
+﻿import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,10 +14,10 @@ class UdiEmployerLogo extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Image.asset(
-    'assets/branding/udi_employer_logo.png',
+    'assets/branding/udi_kiosk_wordmark.png',
     width: width,
     fit: BoxFit.contain,
-    semanticLabel: 'UDI Employer',
+    semanticLabel: 'UDI Kiosk',
   );
 }
 
@@ -134,12 +134,6 @@ class LoackerSplash extends StatelessWidget {
             return Stack(
               fit: StackFit.expand,
               children: [
-                Positioned(
-                  top: h * (wide ? .18 : .19),
-                  left: wide ? w * .06 : (w - logoWidth) / 2,
-                  width: logoWidth,
-                  child: UdiEmployerLogo(width: logoWidth),
-                ),
                 Positioned(
                   top: h * (wide ? .10 : .355),
                   left: wide ? w * .5 : 0,

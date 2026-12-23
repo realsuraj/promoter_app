@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -26,6 +26,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final StreamSubscription<void> _changes;
   late Future<InventoryState> _inventory;
   bool _backOffice = false;
+  final PageController _stockPage = PageController();
+
 
   @override
   void initState() {
@@ -100,32 +102,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   @override
   Widget build(BuildContext context) => LoackerPage(
     title: 'Inventory',
-    actions: [
-      if (widget.productId == null)
-        TextButton.icon(
-          onPressed: () => context.push('/inventory/products'),
-          icon: const Icon(Icons.category_outlined),
-          label: const Text('Products'),
-          style: TextButton.styleFrom(foregroundColor: Colors.white),
-        )
-      else
-        IconButton(
-          tooltip: 'Back to products',
-          onPressed: () {
-            if (context.canPop()) {
-              context.pop();
-            } else {
-              context.go('/inventory/products');
-            }
-          },
-          icon: const Icon(Icons.arrow_back),
-        ),
-      IconButton(
-        tooltip: 'Sync inventory',
-        onPressed: _refresh,
-        icon: const Icon(Icons.refresh),
-      ),
-    ],
     child: FutureBuilder<InventoryState>(
       future: _inventory,
       builder: (context, snapshot) {
@@ -172,19 +148,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: loackerPagePadding,
             children: [
-              Text(
-                inventory.locationName,
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              if (inventory.locationCity?.isNotEmpty == true)
-                Text(inventory.locationCity!),
-              if (!state.online)
-                const Padding(
-                  padding: EdgeInsets.only(top: 6),
-                  child: Text(
-                    'Showing saved stock. New counts sync when the connection returns.',
-                  ),
-                ),
               const SizedBox(height: 12),
               for (final entry in entries.where(
                 (entry) => productId == null || entry.product.id == productId,
@@ -192,7 +155,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 LoackerCard(
                   child: ListTile(
                     title: Text(
-                      '${entry.product.name} · ${entry.balance.label}: ${entry.quantity}',
+                      '${entry.product.name} Â· ${entry.balance.label}: ${entry.quantity}',
                     ),
                     subtitle: Text(entry.review ?? 'Pending sync'),
                     trailing:
@@ -208,15 +171,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                   ),
                 ),
               if (productId == null) ...[
-                SegmentedButton<bool>(
-                  segments: const [
-                    ButtonSegment(value: false, label: Text('Kiosk')),
-                    ButtonSegment(value: true, label: Text('Back office')),
-                  ],
-                  selected: {_backOffice},
-                  onSelectionChanged:
-                      (values) => setState(() => _backOffice = values.single),
-                ),
+                SizedBox(width: double.infinity, child: SegmentedButton<bool>(segments: const [ButtonSegment(value: false, label: Text('Kiosk')), ButtonSegment(value: true, label: Text('Back office'))], selected: {_backOffice}, onSelectionChanged: (values) { final next = values.single; setState(() => _backOffice = next); },)),
                 const SizedBox(height: 12),
                 ClipRRect(
                   borderRadius: BorderRadius.circular(14),
@@ -379,8 +334,8 @@ class _BackOfficeStock extends StatelessWidget {
     final capacity = product.unitsPerBox;
     final number = NumberFormat.decimalPattern('en_IN');
     final loose = _StockTile(
-      label: product.isMini ? 'Loose minis' : 'Loose pieces',
-      value: '${number.format(product.looseUnits)} ${product.unit}',
+      label: '',
+      value: '${number.format(product.looseUnits)} pcs',
       image: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -397,9 +352,8 @@ class _BackOfficeStock extends StatelessWidget {
     if (capacity == null) return loose;
 
     final carton = _StockTile(
-      label: 'Carton',
-      value: number.format(product.boxes),
-      detail: '1 carton has ${number.format(capacity)} pcs',
+      label: '',
+      value: '${number.format(product.boxes)} cartons',
       image: const _CartonImage(open: false),
     );
     return LayoutBuilder(
@@ -455,8 +409,6 @@ class _StockTile extends StatelessWidget {
         children: [
           SizedBox(height: 32, child: ExcludeSemantics(child: image)),
           const SizedBox(height: 6),
-          Text(label, style: theme.textTheme.labelMedium),
-          const SizedBox(height: 2),
           Text(
             value,
             style: theme.textTheme.titleMedium?.copyWith(
@@ -554,7 +506,7 @@ class _CountDialogState extends State<_CountDialog> {
     if (!widget.product.isMini) return balance.label;
     return switch (balance) {
       InventoryBalance.kiosk => 'Kiosk minis',
-      InventoryBalance.loose => 'Loose minis',
+      InventoryBalance.loose => 'Pcs',
       InventoryBalance.boxes => balance.label,
     };
   }
@@ -638,7 +590,7 @@ class _CountDialogState extends State<_CountDialog> {
                 _saving || counts.isEmpty || _hasInvalidCount ? null : _save,
             child: Text(
               _saving
-                  ? 'Saving…'
+                  ? 'Savingâ€¦'
                   : counts.length == 1 && counts.values.single == 0
                   ? 'Save count of 0'
                   : 'Save count',

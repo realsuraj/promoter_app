@@ -1,4 +1,4 @@
-import 'package:cached_network_image/cached_network_image.dart';
+﻿import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
@@ -73,7 +73,7 @@ class LoackerPage extends StatelessWidget {
             SafeArea(
               bottom: false,
               child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
+                padding: const EdgeInsets.symmetric(horizontal: 8),
                 child: SizedBox(
                   key: const ValueKey('loacker-header'),
                   height: loackerHeaderHeight,
@@ -86,12 +86,12 @@ class LoackerPage extends StatelessWidget {
                     child: IconTheme(
                       data: const IconThemeData(color: Colors.white),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        mainAxisAlignment: MainAxisAlignment.start,
                         children: [
                           const Expanded(
                             child: Align(
                               alignment: Alignment.centerLeft,
-                              child: UdiEmployerLogo(width: 158),
+                              child: UdiEmployerLogo(width: 132),
                             ),
                           ),
                           if (actions != null)

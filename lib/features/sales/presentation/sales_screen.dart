@@ -1,4 +1,4 @@
-import 'dart:async';
+﻿import 'dart:async';
 
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
@@ -151,7 +151,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 ),
                 child: Text(
                   _punchBusy
-                      ? 'Processing…'
+                      ? 'Processingâ€¦'
                       : punchedIn
                       ? 'Shift active'
                       : 'Ready to punch in',
@@ -177,7 +177,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                 child: LoackerPunchTile(
                   height: tileHeight,
                   filled: true,
-                  label: _punchBusy && !punchedIn ? 'Punching in…' : 'Punch In',
+                  label: _punchBusy && !punchedIn ? 'Punching inâ€¦' : 'Punch In',
                   subtitle: '00:00:00',
                   subtitleWidget:
                       punchedIn
@@ -206,7 +206,7 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
                   height: tileHeight,
                   filled: false,
                   label:
-                      _punchBusy && punchedIn ? 'Punching out…' : 'Punch Out',
+                      _punchBusy && punchedIn ? 'Punching outâ€¦' : 'Punch Out',
                   subtitle: '00:00:00',
                   onPressed: _punchBusy || !punchedIn ? null : _punchOut,
                 ),
@@ -793,16 +793,6 @@ class _SalesScreenState extends State<SalesScreen> with WidgetsBindingObserver {
     return LoackerPage(
       title: 'Sales',
       actions: [
-        IconButton(
-          tooltip: 'Export sales',
-          onPressed: () => _exportLocalData(ExportDataType.sales),
-          icon: const Icon(Icons.file_download_outlined),
-        ),
-        IconButton(
-          tooltip: 'Refresh',
-          onPressed: _refreshAndSync,
-          icon: const KioskIcon('refresh', color: Colors.white),
-        ),
         PopupMenuButton<String>(
           tooltip: 'More options',
           onSelected: (action) {
@@ -1601,7 +1591,7 @@ class _LocationHeaderState extends State<_LocationHeader> {
             profile.geofenceRadiusMeters;
         return Tooltip(
           message:
-              '${inRange ? 'You are in range' : 'You are out of range'} · $coordinates',
+              '${inRange ? 'You are in range' : 'You are out of range'} Â· $coordinates',
           child: Icon(
             inRange ? Icons.check_circle_outline : Icons.location_off_outlined,
             size: 17,
@@ -1640,7 +1630,7 @@ class _RecentSaleRow extends StatelessWidget {
     );
     final amount = NumberFormat.currency(
       locale: 'en_IN',
-      symbol: '₹',
+      symbol: 'â‚¹',
       decimalDigits: 2,
     ).format(sale.totalAmount);
     final status = switch (sale.status) {
@@ -1683,7 +1673,7 @@ class _RecentSaleRow extends StatelessWidget {
                 ),
                 const SizedBox(height: 3),
                 Text(
-                  '${DateFormat('dd MMM, hh:mm a').format(sale.createdAt.toLocal())} · $quantity ${quantity == 1 ? 'unit' : 'units'}',
+                  '${DateFormat('dd MMM, hh:mm a').format(sale.createdAt.toLocal())} Â· $quantity ${quantity == 1 ? 'unit' : 'units'}',
                   style: const TextStyle(
                     fontSize: 11,
                     color: Color(0xFF737686),
@@ -1788,7 +1778,7 @@ class _SummarySection extends StatelessWidget {
                       const SizedBox(height: 3),
                       Text(
                         summary.incentiveAmount == null
-                            ? 'Unavailable'
+                            ? '0'
                             : money.format(summary.incentiveAmount),
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
@@ -1812,7 +1802,7 @@ class _SummarySection extends StatelessWidget {
                         fontWeight: FontWeight.w700,
                       ),
                     ),
-                    const Text('Units today', style: TextStyle(fontSize: 12)),
+                    const Text('Sales today', style: TextStyle(fontSize: 12)),
                   ],
                 ),
               ],

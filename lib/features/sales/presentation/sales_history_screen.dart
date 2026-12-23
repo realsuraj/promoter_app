@@ -105,63 +105,9 @@ class _SalesHistoryScreenState extends State<SalesHistoryScreen> {
         return Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            _filterBar(),
-            const SizedBox(height: 22),
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              runSpacing: 8,
-              children: [
-                const Text(
-                  'Orders',
-                  style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
-                ),
-                Row(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Flexible(
-                      child: OutlinedButton(
-                        onPressed: _pickDate,
-                        style: OutlinedButton.styleFrom(
-                          backgroundColor: Colors.white,
-                          foregroundColor: loackerPageInk,
-                          side: const BorderSide(color: Color(0xFFE0DADA)),
-                          shape: RoundedRectangleBorder(
-                            borderRadius: BorderRadius.circular(15),
-                          ),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 10,
-                          ),
-                        ),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            const Icon(Icons.calendar_today_outlined, size: 19),
-                            const SizedBox(width: 8),
-                            Flexible(
-                              child: Text(
-                                _dateLabel,
-                                style: const TextStyle(fontSize: 12),
-                              ),
-                            ),
-                            const SizedBox(width: 8),
-                            const Icon(Icons.keyboard_arrow_down, size: 20),
-                          ],
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 4),
-                    IconButton(
-                      tooltip: 'Export orders as CSV',
-                      onPressed:
-                          orders.isEmpty ? null : () => _exportOrders(orders),
-                      icon: const Icon(Icons.download_outlined),
-                    ),
-                  ],
-                ),
-              ],
+            const Text(
+              'Orders',
+              style: TextStyle(fontWeight: FontWeight.w800, fontSize: 21),
             ),
             const SizedBox(height: 14),
             if (loading)
