@@ -224,8 +224,8 @@ void main() {
                         body: IndexedStack(
                           index: selected,
                           children: const [
-                            SizedBox(),
                             SalesHistoryScreen(),
+                            SizedBox(),
                             ProductsScreen(),
                             ProfileScreen(),
                           ],
@@ -256,7 +256,10 @@ void main() {
         final suffix = '${scenario.size.width.toInt()}-${scenario.scale}';
         await _capturePage(tester, 'products-$suffix');
 
-        await tester.tap(find.text('History'));
+        expect(find.text('History'), findsNothing);
+        expect(find.text('Kiosk'), findsOneWidget);
+        expect(find.text('Back office'), findsOneWidget);
+        await tester.tap(find.text('Sales'));
         await _settleStorage(tester);
         expect(find.text('#ORD-DAD97A61'), findsOneWidget);
         expect(find.text('#ORD-YESTER01'), findsNothing);

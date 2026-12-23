@@ -145,10 +145,6 @@ class _PromoterAppState extends State<PromoterApp> {
                   path: '/sales',
                   builder: (context, state) => const SalesScreen(),
                 ),
-              ],
-            ),
-            StatefulShellBranch(
-              routes: [
                 GoRoute(
                   path: '/history',
                   builder: (context, state) => const SalesHistoryScreen(),
@@ -173,6 +169,16 @@ class _PromoterAppState extends State<PromoterApp> {
                           ),
                     ),
                   ],
+                ),
+              ],
+            ),
+            StatefulShellBranch(
+              routes: [
+                GoRoute(
+                  path: '/back-office',
+                  builder:
+                      (context, state) =>
+                          const InventoryScreen(backOffice: true),
                 ),
               ],
             ),

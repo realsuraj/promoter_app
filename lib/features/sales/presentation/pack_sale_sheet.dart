@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -270,21 +272,23 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
     if (mounted && reset == true) setState(clear);
   }
 
-  void _setChild(Product child, int quantity) {
+  bool _setChild(Product child, int quantity, {required bool repeating}) {
     final available = _availableStock(child);
     if (quantity > 0 && quantity > available) {
-      _unavailable(child, () => _quantities.remove(child.id));
-      return;
+      if (!repeating) _unavailable(child, () => _quantities.remove(child.id));
+      return false;
     }
     if (quantity > (_quantities[child.id] ?? 0) &&
         _selected - (_quantities[child.id] ?? 0) + quantity > _required) {
-      setState(() => _error = 'Choose up to $_required pieces.');
-      return;
+      if (!repeating)
+        setState(() => _error = 'Choose up to $_required pieces.');
+      return false;
     }
     setState(() {
       _quantities[child.id] = quantity;
       _error = null;
     });
+    return true;
   }
 
   void _confirm() {
@@ -397,7 +401,12 @@ class _PackContentsSheetState extends State<_PackContentsSheet> {
                       _QuantityStepper(
                         key: ValueKey(child.id),
                         value: _quantities[child.id] ?? 0,
-                        onChanged: (quantity) => _setChild(child, quantity),
+                        onChanged:
+                            (quantity, {required repeating}) => _setChild(
+                              child,
+                              quantity,
+                              repeating: repeating,
+                            ),
                       ),
                     ],
                   ),
@@ -526,31 +535,99 @@ class _QuantityStepper extends StatefulWidget {
     required this.onChanged,
   });
   final int value;
-  final ValueChanged<int> onChanged;
+  final bool Function(int value, {required bool repeating}) onChanged;
   @override
   State<_QuantityStepper> createState() => _QuantityStepperState();
 }
 
 class _QuantityStepperState extends State<_QuantityStepper> {
-  late final _controller = TextEditingController(text: '${widget.value}');
+  static const _quantityFontSize = 16.0;
+  late int _value = widget.value;
+  late final _controller = TextEditingController(text: '$_value');
+  late final _focus = FocusNode()..addListener(_finishEditing);
+  Timer? _repeat;
+
   @override
   void didUpdateWidget(covariant _QuantityStepper oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (_controller.text != '${widget.value}')
-      _controller.text = '${widget.value}';
+    if (_value != widget.value) {
+      _value = widget.value;
+      _showValue();
+    }
   }
 
-  void _change(int value) {
-    widget.onChanged(value.clamp(0, 1000000));
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && _controller.text != '${widget.value}') {
-        _controller.text = '${widget.value}';
-      }
-    });
+  void _finishEditing() {
+    if (!_focus.hasFocus) _showValue();
+  }
+
+  void _showValue() {
+    final text = '$_value';
+    if (_controller.text == text) return;
+    _controller.value = TextEditingValue(
+      text: text,
+      selection: TextSelection.collapsed(offset: text.length),
+    );
+  }
+
+  bool _change(int value, {bool repeating = false}) {
+    if (value < 0 || value > 1000000) return false;
+    if (value == _value) return true;
+    if (!widget.onChanged(value, repeating: repeating)) return false;
+    _value = value;
+    return true;
+  }
+
+  void _step(int delta) {
+    _change(_value + delta);
+    _showValue();
+  }
+
+  void _startRepeating(int delta) {
+    _stopRepeating();
+    var steps = 0;
+
+    void tick() {
+      if (!mounted || ModalRoute.of(context)?.isCurrent == false) return;
+      if (!_change(_value + delta, repeating: true)) return;
+      _showValue();
+      steps++;
+      _repeat = Timer(Duration(milliseconds: steps < 7 ? 95 : 45), tick);
+    }
+
+    tick();
+  }
+
+  void _stopRepeating() {
+    _repeat?.cancel();
+    _repeat = null;
+  }
+
+  Widget _stepButton(int delta, IconData icon, String tooltip) => Tooltip(
+    message: tooltip,
+    triggerMode: TooltipTriggerMode.manual,
+    child: GestureDetector(
+      excludeFromSemantics: true,
+      onLongPressStart: (_) => _startRepeating(delta),
+      onLongPressEnd: (_) => _stopRepeating(),
+      onLongPressCancel: _stopRepeating,
+      child: IconButton(
+        onPressed: () => _step(delta),
+        constraints: const BoxConstraints.tightFor(width: 34, height: 40),
+        padding: EdgeInsets.zero,
+        icon: Icon(icon, size: 20),
+      ),
+    ),
+  );
+
+  void _enterQuantity(String text) {
+    final quantity = int.tryParse(text) ?? 0;
+    if (!_change(quantity)) _showValue();
   }
 
   @override
   void dispose() {
+    _stopRepeating();
+    _focus.dispose();
     _controller.dispose();
     super.dispose();
   }
@@ -559,39 +636,39 @@ class _QuantityStepperState extends State<_QuantityStepper> {
   Widget build(BuildContext context) => Row(
     mainAxisSize: MainAxisSize.min,
     children: [
-      IconButton(
-        tooltip: 'Decrease quantity',
-        onPressed: () => _change(widget.value - 1),
-        constraints: const BoxConstraints.tightFor(width: 34, height: 40),
-        padding: EdgeInsets.zero,
-        icon: const Icon(Icons.remove, size: 20),
-      ),
+      _stepButton(-1, Icons.remove, 'Decrease quantity'),
       SizedBox(
-        width: 42,
+        width: (MediaQuery.textScalerOf(context).scale(_quantityFontSize) * 2 +
+                  30)
+              .clamp(62.0, 132.0),
         child: TextField(
           controller: _controller,
+          focusNode: _focus,
+          selectAllOnFocus: true,
           keyboardType: TextInputType.number,
           inputFormatters: [
             FilteringTextInputFormatter.digitsOnly,
             LengthLimitingTextInputFormatter(7),
           ],
           textAlign: TextAlign.center,
-          style: const TextStyle(fontSize: 14),
+          textAlignVertical: TextAlignVertical.center,
+          style: const TextStyle(
+            color: loackerPageInk,
+            fontSize: _quantityFontSize,
+            fontWeight: FontWeight.w600,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
           decoration: const InputDecoration(
             isDense: true,
+            filled: true,
+            fillColor: Colors.white,
             border: OutlineInputBorder(),
-            contentPadding: EdgeInsets.symmetric(vertical: 8),
+            contentPadding: EdgeInsets.symmetric(horizontal: 6, vertical: 8),
           ),
-          onChanged: (value) => _change(int.tryParse(value) ?? 0),
+          onChanged: _enterQuantity,
         ),
       ),
-      IconButton(
-        tooltip: 'Increase quantity',
-        onPressed: () => _change(widget.value + 1),
-        constraints: const BoxConstraints.tightFor(width: 34, height: 40),
-        padding: EdgeInsets.zero,
-        icon: const Icon(Icons.add, size: 20),
-      ),
+      _stepButton(1, Icons.add, 'Increase quantity'),
     ],
   );
 }

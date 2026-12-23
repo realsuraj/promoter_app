@@ -13,9 +13,10 @@ import '../data/inventory_sync.dart';
 import '../domain/inventory.dart';
 
 class InventoryScreen extends StatefulWidget {
-  const InventoryScreen({super.key, this.productId});
+  const InventoryScreen({super.key, this.productId, this.backOffice = false});
 
   final String? productId;
+  final bool backOffice;
 
   @override
   State<InventoryScreen> createState() => _InventoryScreenState();
@@ -25,7 +26,6 @@ class _InventoryScreenState extends State<InventoryScreen> {
   late final InventorySync _sync;
   late final StreamSubscription<void> _changes;
   late Future<InventoryState> _inventory;
-  bool _backOffice = false;
   @override
   void initState() {
     super.initState();
@@ -98,7 +98,12 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   @override
   Widget build(BuildContext context) => LoackerPage(
-    title: 'Inventory',
+    title:
+        widget.productId != null
+            ? 'Inventory'
+            : widget.backOffice
+            ? 'Back office'
+            : 'Kiosk',
     child: FutureBuilder<InventoryState>(
       future: _inventory,
       builder: (context, snapshot) {
@@ -132,7 +137,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
         final products = inventory.products.where(
           (item) =>
               productId == null
-                  ? !_backOffice || item.hasBackOfficeStock
+                  ? !widget.backOffice || item.hasBackOfficeStock
                   : item.id == productId,
         );
         final orderedProducts = [
@@ -146,7 +151,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
             padding: loackerPagePadding,
             children: [
               for (final entry in entries.where(
-                (entry) => productId == null || entry.product.id == productId,
+                (entry) =>
+                    productId != null
+                        ? entry.product.id == productId
+                        : widget.backOffice ==
+                            (entry.balance != InventoryBalance.kiosk),
               ))
                 LoackerCard(
                   child: ListTile(
@@ -193,46 +202,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   Widget _stockLocationCard() => LoackerCard(
     padding: const EdgeInsets.all(8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        ClipRRect(
-          borderRadius: BorderRadius.circular(11),
-          child: Image.asset(
-            _backOffice
-                ? 'assets/illustrations/inventory_back_office.png'
-                : 'assets/illustrations/inventory_kiosk_v2.png',
-            height: 88,
-            fit: BoxFit.cover,
-            cacheWidth: 1080,
-            semanticLabel:
-                _backOffice
-                    ? 'Mall stockroom with cartons on shelves'
-                    : 'Mall kiosk with bins of wrapped snacks',
-            errorBuilder: (_, _, _) => const SizedBox.shrink(),
-          ),
-        ),
-        const SizedBox(height: 8),
-        SegmentedButton<bool>(
-          segments: const [
-            ButtonSegment(value: false, label: Text('Kiosk')),
-            ButtonSegment(value: true, label: Text('Back office')),
-          ],
-          selected: {_backOffice},
-          style: SegmentedButton.styleFrom(
-            minimumSize: const Size(0, 44),
-            foregroundColor: loackerInk,
-            selectedForegroundColor: loackerRed,
-            selectedBackgroundColor: const Color(0xFFFFEDEB),
-            side: const BorderSide(color: Color(0xFFE8DBD8)),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(10),
-            ),
-          ),
-          onSelectionChanged:
-              (values) => setState(() => _backOffice = values.single),
-        ),
-      ],
+    child: ClipRRect(
+      borderRadius: BorderRadius.circular(11),
+      child: Image.asset(
+        widget.backOffice
+            ? 'assets/illustrations/inventory_back_office.png'
+            : 'assets/illustrations/inventory_kiosk_v2.png',
+        width: double.infinity,
+        height: 88,
+        fit: BoxFit.cover,
+        cacheWidth: 1080,
+        semanticLabel:
+            widget.backOffice
+                ? 'Mall stockroom with cartons on shelves'
+                : 'Mall kiosk with bins of wrapped snacks',
+        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+      ),
     ),
   );
 
@@ -245,7 +230,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
   ) {
     final showDetail = widget.productId != null;
     final showBackOffice =
-        (_backOffice || showDetail) && product.hasBackOfficeStock;
+        (widget.backOffice || showDetail) && product.hasBackOfficeStock;
     final pending = {
       for (final entry in entries)
         if (entry.locationId == inventory.locationId &&
@@ -302,7 +287,7 @@ class _InventoryScreenState extends State<InventoryScreen> {
                 ),
               ],
             ),
-            if (showDetail || !_backOffice) ...[
+            if (showDetail || !widget.backOffice) ...[
               const SizedBox(height: 8),
               Row(
                 children: [

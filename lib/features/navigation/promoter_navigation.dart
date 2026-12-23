@@ -9,6 +9,7 @@ import 'package:go_router/go_router.dart';
 import '../attendance/data/attendance_tracking_service.dart';
 import '../attendance/presentation/location_setup_screen.dart';
 import '../../core/security/token_store.dart';
+import '../../core/widgets/kiosk_icon.dart';
 import '../inventory/data/inventory_sync.dart';
 import '../profile/presentation/promoter_photo_upload.dart';
 import '../sales/data/offline_sales_queue.dart';
@@ -281,26 +282,10 @@ class PromoterBottomBar extends StatelessWidget {
             child: LayoutBuilder(
               builder: (context, constraints) {
                 const tabs = [
-                  (
-                    label: 'Sales',
-                    icon: Icons.storefront_outlined,
-                    selectedIcon: Icons.storefront_rounded,
-                  ),
-                  (
-                    label: 'History',
-                    icon: Icons.receipt_long_outlined,
-                    selectedIcon: Icons.receipt_long_rounded,
-                  ),
-                  (
-                    label: 'Inventory',
-                    icon: Icons.inventory_2_outlined,
-                    selectedIcon: Icons.inventory_2_rounded,
-                  ),
-                  (
-                    label: 'Profile',
-                    icon: Icons.person_outline_rounded,
-                    selectedIcon: Icons.person_rounded,
-                  ),
+                  (label: 'Sales', icon: 'nav_sales'),
+                  (label: 'Kiosk', icon: 'nav_kiosk'),
+                  (label: 'Back office', icon: 'nav_back_office'),
+                  (label: 'Profile', icon: 'nav_profile'),
                 ];
                 final compact = MediaQuery.sizeOf(context).height < 500;
                 final fontSize = compact ? 10.0 : 11.0;
@@ -359,12 +344,10 @@ class PromoterBottomBar extends StatelessWidget {
                                         SizedBox(
                                           height: pillHeight,
                                           child: Center(
-                                            child: Icon(
-                                              selected
-                                                  ? tab.selectedIcon
-                                                  : tab.icon,
+                                            child: KioskIcon(
+                                              tab.icon,
                                               color: color,
-                                              size: compact ? 19 : 22,
+                                              size: compact ? 21 : 24,
                                             ),
                                           ),
                                         ),

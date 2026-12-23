@@ -106,153 +106,176 @@ class _BrandWavesPainter extends CustomPainter {
 class LoackerSplash extends StatelessWidget {
   const LoackerSplash({super.key});
 
+  static const artwork = AssetImage('assets/loacker/splash_welcome.png');
+  static const _splashRed = Color(0xFF390605);
+
   @override
   Widget build(BuildContext context) => AnnotatedRegion<SystemUiOverlayStyle>(
-    value: SystemUiOverlayStyle.light.copyWith(
+    value: const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
-      systemNavigationBarColor: const Color(0xFF98060A),
+      statusBarIconBrightness: Brightness.light,
+      statusBarBrightness: Brightness.dark,
+      systemNavigationBarColor: _splashRed,
+      systemNavigationBarIconBrightness: Brightness.light,
     ),
     child: Scaffold(
-      body: DecoratedBox(
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF98060A), Color(0xFFD6000D), Color(0xFF9C060B)],
-            stops: [0, .55, 1],
-          ),
-        ),
-        child: LayoutBuilder(
-          builder: (context, bounds) {
-            final w = bounds.maxWidth;
-            final h = bounds.maxHeight;
-            final wide = w > h * 1.2;
-            final waferWidth = math.min(w * .90, h * (wide ? .65 : .58));
-            return Stack(
-              fit: StackFit.expand,
-              children: [
+      backgroundColor: _splashRed,
+      body: LayoutBuilder(
+        builder: (context, bounds) {
+          final wide = bounds.maxWidth > bounds.maxHeight * 1.2;
+          final scene = Image(
+            image: artwork,
+            fit: BoxFit.cover,
+            alignment: Alignment(0, wide ? .46 : .30),
+            excludeFromSemantics: true,
+          );
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              if (wide)
                 Positioned(
-                  top: h * (wide ? .13 : .245),
-                  left: 0,
+                  top: 0,
+                  bottom: 0,
+                  left: bounds.maxWidth * .40,
                   right: 0,
-                  height: h * (wide ? .53 : .35),
-                  child: const CustomPaint(
-                    foregroundPainter: _SplashLandscapeTrim(),
-                    child: ClipPath(
-                      clipper: _SplashLandscapeClipper(),
-                      child: LoackerLandscape(fit: BoxFit.fill),
-                    ),
+                  child: ShaderMask(
+                    blendMode: BlendMode.dstIn,
+                    shaderCallback:
+                        (bounds) => const LinearGradient(
+                          colors: [Colors.transparent, Colors.white],
+                          stops: [0, .20],
+                        ).createShader(bounds),
+                    child: scene,
+                  ),
+                )
+              else
+                Transform.scale(scale: 1.08, child: scene),
+              const DecoratedBox(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Color(0x20390605),
+                      Colors.transparent,
+                      Color(0xB3390605),
+                    ],
+                    stops: [0, .71, 1],
                   ),
                 ),
-                const Positioned.fill(
-                  child: CustomPaint(painter: _SplashRibbons()),
+              ),
+              Positioned.fill(
+                right: wide ? bounds.maxWidth * .55 : 0,
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Align(
+                      alignment: Alignment(0, wide ? -.32 : -.66),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          _SplashUdiWordmark(
+                            width: math.min(
+                              bounds.maxWidth * (wide ? .20 : .37),
+                              148,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          const ExcludeSemantics(
+                            child: Text(
+                              'Workspace loading',
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Color(0xFFFFE5DB),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: .5,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Align(
+                      alignment: Alignment(0, wide ? .42 : .86),
+                      child: const SizedBox(
+                        width: 84,
+                        child: LinearProgressIndicator(
+                          minHeight: 4,
+                          borderRadius: BorderRadius.all(Radius.circular(2)),
+                          color: Colors.white,
+                          backgroundColor: Color(0x59FFFFFF),
+                          semanticsLabel: 'Workspace loading',
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
+              ),
+            ],
+          );
+        },
+      ),
+    ),
+  );
+}
+
+class _SplashUdiWordmark extends StatelessWidget {
+  const _SplashUdiWordmark({required this.width});
+
+  final double width;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    label: 'UDI',
+    image: true,
+    child: SizedBox(
+      width: width,
+      child: const FittedBox(
+        child: ClipPath(
+          clipper: _SplashUdiClipper(),
+          child: SizedBox(
+            width: 610,
+            height: 256,
+            child: Stack(
+              children: [
                 Positioned(
-                  top: h * (wide ? .36 : .422),
-                  left: (w - waferWidth) / 2,
-                  width: waferWidth,
-                  height: h * (wide ? .40 : .29),
-                  child: Image.asset(
-                    'assets/loacker/wafers.png',
-                    fit: BoxFit.contain,
+                  top: -112,
+                  left: 0,
+                  width: 1472,
+                  height: 579,
+                  child: Image(
+                    image: AssetImage('assets/branding/udi_kiosk_wordmark.png'),
                     excludeFromSemantics: true,
                   ),
                 ),
-                Positioned(
-                  top: h * .845,
-                  left: (w - 84) / 2,
-                  width: 84,
-                  child: const LinearProgressIndicator(
-                    minHeight: 4,
-                    borderRadius: BorderRadius.all(Radius.circular(2)),
-                    color: Colors.white,
-                    backgroundColor: Color(0x59FFFFFF),
-                    semanticsLabel: 'Loading',
-                  ),
-                ),
               ],
-            );
-          },
+            ),
+          ),
         ),
       ),
     ),
   );
 }
 
-Path _splashLandscapeEdge(Size size) =>
-    Path()
-      ..moveTo(0, size.height * .98)
-      ..cubicTo(
-        size.width * .36,
-        size.height * .92,
-        size.width * .72,
-        size.height * .87,
-        size.width,
-        size.height * .83,
-      );
-
-class _SplashLandscapeClipper extends CustomClipper<Path> {
-  const _SplashLandscapeClipper();
+class _SplashUdiClipper extends CustomClipper<Path> {
+  const _SplashUdiClipper();
 
   @override
   Path getClip(Size size) =>
-      _splashLandscapeEdge(size)
-        ..lineTo(size.width, 0)
-        ..lineTo(0, 0)
-        ..close();
+      Path()
+        // Trace the gap between the original UDI lettering and its underline.
+        ..addPolygon(const [
+          Offset(0, 0),
+          Offset(610, 0),
+          Offset(610, 232),
+          Offset(330, 247),
+          Offset(215, 256),
+          Offset(0, 256),
+        ], true);
 
   @override
-  bool shouldReclip(_SplashLandscapeClipper oldClipper) => false;
-}
-
-class _SplashLandscapeTrim extends CustomPainter {
-  const _SplashLandscapeTrim();
-
-  @override
-  void paint(Canvas canvas, Size size) => canvas.drawPath(
-    _splashLandscapeEdge(size),
-    Paint()
-      ..color = const Color(0xFFF4BD72)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2,
-  );
-
-  @override
-  bool shouldRepaint(_SplashLandscapeTrim oldDelegate) => false;
-}
-
-class _SplashRibbons extends CustomPainter {
-  const _SplashRibbons();
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final w = size.width;
-    final h = size.height;
-    final top =
-        Path()
-          ..moveTo(0, h * .134)
-          ..cubicTo(w * .12, h * .17, w * .48, h * .05, w * .81, 0)
-          ..cubicTo(w * .47, h * .056, w * .14, h * .16, 0, h * .192)
-          ..close();
-    final bottom =
-        Path()
-          ..moveTo(0, h * .902)
-          ..cubicTo(w * .30, h * .974, w * .64, h * .919, w, h * .822)
-          ..lineTo(w, h * .876)
-          ..cubicTo(w * .68, h * .904, w * .46, h * 1.016, 0, h * .905)
-          ..close();
-
-    final gold =
-        Paint()
-          ..shader = const LinearGradient(
-            colors: [Color(0xFFFFB44E), Color(0xFFFFEBBE), Color(0xFFFFB04A)],
-          ).createShader(Offset.zero & size);
-    canvas.drawPath(top, gold);
-    canvas.drawPath(bottom, gold);
-  }
-
-  @override
-  bool shouldRepaint(_SplashRibbons oldDelegate) => false;
+  bool shouldReclip(_SplashUdiClipper oldClipper) => false;
 }
 
 class LoackerLoginLayout extends StatelessWidget {

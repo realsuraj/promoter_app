@@ -189,24 +189,37 @@ void main() {
       await tester.pumpWidget(_app(const LoackerSplash()));
       await tester.runAsync(() async {
         final context = tester.element(find.byType(LoackerSplash));
-        for (final image in ['mountains', 'wafers']) {
-          await precacheImage(AssetImage('assets/loacker/$image.png'), context);
-        }
+        await precacheImage(LoackerSplash.artwork, context);
+        await precacheImage(
+          const AssetImage('assets/branding/udi_kiosk_wordmark.png'),
+          context,
+        );
       });
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.byType(Card), findsNothing);
       expect(tester.getSize(find.byType(LoackerSplash)), size);
-      final landscape = tester.getRect(find.byType(LoackerLandscape));
-      final product = tester.getRect(find.byType(Image).last);
+      final image = find.byWidgetPredicate(
+        (widget) => widget is Image && widget.image == LoackerSplash.artwork,
+      );
+      expect(image, findsOneWidget);
+      expect(tester.getSize(image).height, size.height);
       final indicator = find.byType(LinearProgressIndicator);
       expect(indicator, findsOneWidget);
       final progress = tester.widget<LinearProgressIndicator>(indicator);
       expect(progress.value, isNull);
-      expect(progress.semanticsLabel, 'Loading');
+      expect(progress.semanticsLabel, 'Workspace loading');
       final loading = tester.getRect(indicator);
       expect(find.byType(UdiEmployerLogo), findsNothing);
-      expect(product.top, lessThan(landscape.bottom));
-      expect(product.bottom, lessThan(loading.top));
+      final logo = tester.getRect(
+        find.byWidgetPredicate(
+          (widget) => widget is Semantics && widget.properties.label == 'UDI',
+        ),
+      );
+      final title = tester.getRect(find.text('Workspace loading'));
+      expect(find.text('Checking your session…'), findsNothing);
+      expect(logo.bottom, lessThanOrEqualTo(title.top));
+      expect(title.bottom, lessThan(loading.top));
+      expect(logo.center.dx, closeTo(loading.center.dx, 1));
       expect(loading.bottom, lessThanOrEqualTo(size.height));
       expect(tester.takeException(), isNull);
       await _captureScreen(

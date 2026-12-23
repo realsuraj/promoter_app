@@ -152,6 +152,7 @@ Future<_InventoryApi> _openInventory(
   WidgetTester tester,
   bool enabled, {
   String? productId,
+  bool backOffice = false,
 }) async {
   final tokens = _Tokens();
   final api = _InventoryApi(tokens, canUpdate: enabled);
@@ -176,7 +177,9 @@ Future<_InventoryApi> _openInventory(
           value: SalesOrders(queue: queue, api: api, tokens: tokens),
         ),
       ],
-      child: MaterialApp(home: InventoryScreen(productId: productId)),
+      child: MaterialApp(
+        home: InventoryScreen(productId: productId, backOffice: backOffice),
+      ),
     ),
   );
   await tester.pumpAndSettle();
@@ -332,9 +335,7 @@ void main() {
   testWidgets(
     'editing a piece count loads its value and saves independently of cartons',
     (tester) async {
-      final api = await _openInventory(tester, true);
-      await tester.tap(find.text('Back office'));
-      await tester.pumpAndSettle();
+      final api = await _openInventory(tester, true, backOffice: true);
       await tester.tap(find.text('Edit').first);
       await tester.pumpAndSettle();
       final field = find.byKey(const ValueKey(InventoryBalance.loose));
@@ -395,8 +396,9 @@ void main() {
     );
     final kioskButton = find.widgetWithText(TextButton, 'Edit').first;
     expect(tester.widget<TextButton>(kioskButton).onPressed, isNotNull);
-    await tester.tap(find.text('Back office'));
-    await tester.pumpAndSettle();
+    await tester.pumpWidget(const SizedBox.shrink());
+    await _openInventory(tester, false, backOffice: true);
+    expect(find.text('Pcs: 8'), findsNothing);
     expect(
       find.byWidgetPredicate(
         (widget) =>
