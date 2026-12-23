@@ -300,7 +300,17 @@ void main() {
       findsNothing,
     );
     expect(find.text('Cartons'), findsOneWidget);
-    expect(find.text('Pcs'), findsOneWidget);
+    expect(find.text('Loose minis'), findsOneWidget);
+    final looseField = find.byKey(const ValueKey(InventoryBalance.loose));
+    expect(
+      find.descendant(
+        of: looseField,
+        matching: find.byWidgetPredicate(
+          (widget) => widget is Image && widget.semanticLabel == 'Open carton',
+        ),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Kiosk minis'), findsNothing);
   });
 

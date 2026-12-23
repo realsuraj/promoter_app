@@ -416,10 +416,47 @@ class _CountDialogState extends State<_CountDialog> {
     }
   }
 
-  String _label(InventoryBalance balance) =>
-      balance == InventoryBalance.kiosk && widget.product.isMini
-          ? 'Kiosk minis'
-          : balance.label;
+  String _label(InventoryBalance balance) {
+    if (!widget.product.isMini) return balance.label;
+    return switch (balance) {
+      InventoryBalance.kiosk => 'Kiosk minis',
+      InventoryBalance.loose => 'Loose minis',
+      InventoryBalance.boxes => balance.label,
+    };
+  }
+
+  Widget _cartonImage({required bool open}) => Image.asset(
+    open
+        ? 'assets/illustrations/inventory_open_carton.png'
+        : 'assets/illustrations/inventory_carton.png',
+    width: 30,
+    height: 32,
+    fit: BoxFit.contain,
+    cacheWidth: 96,
+    semanticLabel: open ? 'Open carton' : 'Cardboard carton',
+    errorBuilder: (_, _, _) => const Icon(Icons.inventory_2_outlined),
+  );
+
+  Widget _countIcon(InventoryBalance balance) => Padding(
+    padding: const EdgeInsets.all(8),
+    child:
+        balance == InventoryBalance.boxes
+            ? _cartonImage(open: false)
+            : Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (balance == InventoryBalance.loose) ...[
+                  _cartonImage(open: true),
+                  const SizedBox(width: 5),
+                ],
+                LoackerProductImage(
+                  imageUrl: widget.imageUrl,
+                  size: 30,
+                  fit: BoxFit.contain,
+                ),
+              ],
+            ),
+  );
 
   @override
   Widget build(BuildContext context) {
@@ -444,30 +481,7 @@ class _CountDialogState extends State<_CountDialog> {
                   keyboardType: TextInputType.number,
                   decoration: InputDecoration(
                     labelText: _label(balance),
-                    prefixIcon:
-                        balance == InventoryBalance.boxes
-                            ? Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: Image.asset(
-                                'assets/illustrations/inventory_carton.png',
-                                width: 30,
-                                height: 32,
-                                fit: BoxFit.contain,
-                                cacheWidth: 96,
-                                semanticLabel: 'Cardboard carton',
-                                errorBuilder:
-                                    (_, _, _) =>
-                                        const Icon(Icons.inventory_2_outlined),
-                              ),
-                            )
-                            : Padding(
-                              padding: const EdgeInsets.all(8),
-                              child: LoackerProductImage(
-                                imageUrl: widget.imageUrl,
-                                size: 30,
-                                fit: BoxFit.contain,
-                              ),
-                            ),
+                    prefixIcon: _countIcon(balance),
                     helperText: 'Current: ${widget.product.count(balance)}',
                     errorText:
                         (_inputs[balance]?.isNotEmpty ?? false) &&
