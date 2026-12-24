@@ -1496,11 +1496,10 @@ class _LocationHeaderState extends State<_LocationHeader> {
             LoackerLocationRow(
               icon: Icons.location_on_outlined,
               label: 'Working Location',
-              value: [
-                profile.locationName ?? 'No kiosk assigned',
-                if (profile.locationCity?.isNotEmpty == true)
-                  profile.locationCity!,
-              ].join('\n'),
+              value:
+                  profile.locationCity?.trim().isNotEmpty == true
+                      ? profile.locationCity!.trim()
+                      : profile.locationName ?? 'No kiosk assigned',
             ),
             SizedBox(height: widget.compact ? 5 : 7),
             Row(

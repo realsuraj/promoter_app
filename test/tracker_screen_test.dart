@@ -107,15 +107,27 @@ void main() {
     'ASM sees a phone-friendly travel agenda and can switch to visibility',
     (tester) async {
       await _open(tester, 'ASM');
-      expect(find.text('Travel plan'), findsOneWidget);
+      expect(find.text('Travel Plan'), findsOneWidget);
       expect(find.text('Mumbai'), findsOneWidget);
-      expect(find.text('Plan a trip'), findsOneWidget);
+      expect(find.text('Plan a Trip'), findsOneWidget);
       expect(tester.takeException(), isNull);
+      await tester.tap(find.byTooltip('Next month'));
+      await tester.pumpAndSettle();
+      expect(find.text('No trips found'), findsOneWidget);
+      await tester.tap(find.byTooltip('Previous month'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Visibility'));
       await tester.pumpAndSettle();
-      expect(find.text('Store visibility'), findsOneWidget);
+      expect(find.text('Store Visibility'), findsOneWidget);
       expect(find.text('Central Store'), findsOneWidget);
-      expect(find.text('Add display'), findsOneWidget);
+      expect(find.text('Add Visibility'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), 'Missing city');
+      await tester.pumpAndSettle();
+      expect(find.text('No store visibility found'), findsOneWidget);
+      expect(find.text('Central Store'), findsNothing);
+      await tester.tap(find.byTooltip('Clear search'));
+      await tester.pumpAndSettle();
+      expect(find.text('Central Store'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -134,7 +146,7 @@ void main() {
       expect(states.any((state) => state['name'] == 'Maharashtra'), isTrue);
       expect(await IndiaLocations.cities('MH'), contains('Mumbai'));
     });
-    await tester.tap(find.text('Add display'));
+    await tester.tap(find.text('Add Visibility'));
     await tester.pumpAndSettle();
     expect(find.text('Display details'), findsOneWidget);
     expect(find.text('Save display'), findsOneWidget);

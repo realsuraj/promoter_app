@@ -302,6 +302,7 @@ void main() {
             'employeeCode': 'EMP002',
             'locationId': 'mumbai',
             'locationName': 'Mumbai Kiosk',
+            'locationCity': 'Mumbai',
             'shiftId': 'day',
             'shiftStartsAt': '09:00:00',
             'shiftEndsAt': '17:00:00',
@@ -371,6 +372,8 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text('Hello, Amit Sharma'), findsOneWidget);
+          expect(find.text('Mumbai'), findsOneWidget);
+          expect(find.text('Mumbai Kiosk'), findsNothing);
           expect(find.text('09:00 AM \u2013 05:00 PM'), findsOneWidget);
           expect(find.text('Working Location'), findsNothing);
           expect(find.text('Shift'), findsNothing);

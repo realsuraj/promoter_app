@@ -227,16 +227,7 @@ class _LoackerGreetingState extends State<LoackerGreeting> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      const Text(
-                        'Promoter',
-                        style: TextStyle(
-                          fontSize: 11,
-                          fontWeight: FontWeight.w700,
-                          letterSpacing: .6,
-                          color: loackerRed,
-                        ),
-                      ),
-                      const SizedBox(height: 3),
+                      
                       Text(
                         'Hello, ${widget.name}',
                         maxLines: 2,
@@ -254,7 +245,7 @@ class _LoackerGreetingState extends State<LoackerGreeting> {
                 widget.trailing,
               ],
             ),
-            const SizedBox(height: 8),
+            const SizedBox(height: 2),
             widget.details,
           ],
         ),

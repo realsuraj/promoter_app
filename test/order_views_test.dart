@@ -52,15 +52,6 @@ class _SalesApi extends ApiClient {
   @override
   Future<List<SaleHistory>> getSalesHistory() async => [];
 
-  @override
-  Future<String> recordSaleItems({
-    required List<Map<String, Object>> items,
-    required String idempotencyKey,
-  }) async {
-    submittedKeys.add(idempotencyKey);
-    return 'server-transaction';
-  }
-}
 
 Future<void> _settleOrders(WidgetTester tester) async {
   await tester.pump();
@@ -386,4 +377,5 @@ void main() {
       await tester.runAsync(queue.close);
     }
   });
+}
 }

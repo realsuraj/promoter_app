@@ -98,6 +98,8 @@ class _PromoterAppState extends State<PromoterApp> {
         }
         final role = await tokens.role();
         if (const {
+          'PROMOTER_MANAGER',
+          'INVENTORY_MANAGER',
           'ASM',
           'HO',
           'BRAND_MANAGER',

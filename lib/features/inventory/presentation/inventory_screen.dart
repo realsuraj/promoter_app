@@ -170,8 +170,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
           onRefresh: _refresh,
           child: ListView(
             physics: const AlwaysScrollableScrollPhysics(),
-            padding: loackerPagePadding,
+            padding: productId == null ? EdgeInsets.zero : loackerPagePadding,
             children: [
+              if (productId == null) ...[
+                _stockLocationCard(),
+                const SizedBox(height: 14),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  child: _searchBar(),
+                ),
+                const SizedBox(height: 12),
+              ],
               for (final entry in entries.where(
                 (entry) =>
                     productId != null
@@ -179,45 +188,58 @@ class _InventoryScreenState extends State<InventoryScreen> {
                         : widget.backOffice ==
                             (entry.balance != InventoryBalance.kiosk),
               ))
-                LoackerCard(
-                  child: ListTile(
-                    title: Text(
-                      '${entry.product.name} Â· ${entry.balance.label}: ${entry.quantity}',
+                Padding(
+                  padding:
+                      productId == null
+                          ? const EdgeInsets.symmetric(horizontal: 12)
+                          : EdgeInsets.zero,
+                  child: LoackerCard(
+                    child: ListTile(
+                      title: Text(
+                        '${entry.product.name} Â· ${entry.balance.label}: ${entry.quantity}',
+                      ),
+                      subtitle: Text(entry.review ?? 'Pending sync'),
+                      trailing:
+                          entry.review == null
+                              ? null
+                              : TextButton(
+                                onPressed: () async {
+                                  await _sync.discardReview(entry.id);
+                                  if (mounted) await _refresh();
+                                },
+                                child: const Text('Discard'),
+                              ),
                     ),
-                    subtitle: Text(entry.review ?? 'Pending sync'),
-                    trailing:
-                        entry.review == null
-                            ? null
-                            : TextButton(
-                              onPressed: () async {
-                                await _sync.discardReview(entry.id);
-                                if (mounted) await _refresh();
-                              },
-                              child: const Text('Discard'),
-                            ),
                   ),
                 ),
-              if (productId == null) ...[
-                _stockLocationCard(),
-                const SizedBox(height: 14),
-                _searchBar(),
-              ],
               const SizedBox(height: 12),
               if (orderedProducts.isEmpty)
-                LoackerCard(
-                  child: Text(
-                    productId == null
-                        ? 'No products match this view.'
-                        : 'This product is no longer available at your kiosk.',
+                Padding(
+                  padding:
+                      productId == null
+                          ? const EdgeInsets.symmetric(horizontal: 12)
+                          : EdgeInsets.zero,
+                  child: LoackerCard(
+                    child: Text(
+                      productId == null
+                          ? 'No products match this view.'
+                          : 'This product is no longer available at your kiosk.',
+                    ),
                   ),
                 ),
               for (final product in orderedProducts)
-                _productCard(
-                  context,
-                  inventory,
-                  product,
-                  entries,
-                  state.imageUrls[product.id],
+                Padding(
+                  padding:
+                      productId == null
+                          ? const EdgeInsets.symmetric(horizontal: 12)
+                          : EdgeInsets.zero,
+                  child: _productCard(
+                    context,
+                    inventory,
+                    product,
+                    entries,
+                    state.imageUrls[product.id],
+                  ),
                 ),
             ],
           ),
@@ -301,7 +323,11 @@ class _InventoryScreenState extends State<InventoryScreen> {
           color: loackerAccent,
           borderRadius: BorderRadius.circular(4),
           boxShadow: const [
-            BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
+            BoxShadow(
+              color: Color(0x33000000),
+              blurRadius: 3,
+              offset: Offset(0, 1),
+            ),
           ],
         ),
         alignment: Alignment.center,
@@ -328,14 +354,15 @@ class _InventoryScreenState extends State<InventoryScreen> {
     );
   }
 
-  Widget _stockLocationCard() => ClipRRect(
-    borderRadius: BorderRadius.circular(16),
+  Widget _stockLocationCard() => SizedBox(
+    width: double.infinity,
     child: AspectRatio(
       aspectRatio: 3.75,
       child: Image.asset(
         widget.backOffice
             ? 'assets/illustrations/inventory_back_office.png'
             : 'assets/illustrations/inventory_kiosk_v2.png',
+        width: double.infinity,
         fit: BoxFit.cover,
         semanticLabel:
             widget.backOffice

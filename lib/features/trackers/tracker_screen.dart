@@ -3,18 +3,21 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show SystemUiOverlayStyle;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../core/network/api_client.dart';
 import '../../core/security/token_store.dart';
+import '../../core/widgets/loacker_page.dart';
 import '../authentication/presentation/bloc/auth_cubit.dart';
 import 'india_locations.dart';
+import 'tracker_dashboard_widgets.dart';
 
 const _ink = Color(0xFF192134);
 const _muted = Color(0xFF64748B);
-const _canvas = Color(0xFFF5F6F8);
+const _canvas = Color(0xFFF8F7F9);
 const _line = Color(0xFFE2E5EA);
 
 Color _statusColor(String status) => switch (status) {
@@ -41,20 +44,37 @@ class TrackerScreen extends StatefulWidget {
 }
 
 class _TrackerScreenState extends State<TrackerScreen> {
+  final search = TextEditingController();
+  final scheduleHeading = GlobalKey();
   String tracker = 'visibility';
   DateTime month = DateTime(DateTime.now().year, DateTime.now().month);
   String role = '';
   String brand = '', city = '', asm = '', status = '';
-  bool allYear = false;
+  bool travelFullYear = false;
+  bool visibilityFullYear = false;
   Map<String, dynamic>? data;
   Object? error;
   int request = 0;
 
   bool get travel => tracker == 'travel';
+  bool get allYear => travel ? travelFullYear : visibilityFullYear;
   bool get isAsm => role == 'ASM';
-  bool get canUseTravel =>
+  bool get canSeeStoreAndVisitTabs =>
+      const {
+        'PROMOTER_MANAGER',
+        'INVENTORY_MANAGER',
+        'ASM',
+        'HO',
+        'BRAND_MANAGER',
+        'ADMIN',
+        'SUPER_ADMIN',
+      }.contains(role);
+  bool get canEditTravel =>
       isAsm || const {'HO', 'ADMIN', 'SUPER_ADMIN'}.contains(role);
-  String get activity => travel ? 'trip' : 'display';
+  bool get canEditVisibility =>
+      canEditTravel || role == 'BRAND_MANAGER';
+  bool get canEditCurrentTracker =>
+      travel ? canEditTravel : canEditVisibility;
   List<String> get statuses =>
       travel
           ? ['Planned', 'Completed', 'Cancelled']
@@ -68,12 +88,17 @@ class _TrackerScreenState extends State<TrackerScreen> {
     initialize();
   }
 
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
   Future<void> initialize() async {
     final current = await context.read<TokenStore>().role();
     if (!mounted) return;
     setState(() {
       role = current;
-      if (canUseTravel) tracker = 'travel';
     });
     await load();
   }
@@ -97,12 +122,21 @@ class _TrackerScreenState extends State<TrackerScreen> {
 
   void changeTracker(String value) {
     if (tracker == value) return;
+    FocusScope.of(context).unfocus();
     setState(() {
       tracker = value;
       brand = city = asm = status = '';
     });
     load();
   }
+
+  void showFullYear(bool value) => setState(() {
+    if (travel) {
+      travelFullYear = value;
+    } else {
+      visibilityFullYear = value;
+    }
+  });
 
   void changeMonth(DateTime next) {
     final reload = next.year != month.year;
@@ -128,6 +162,7 @@ class _TrackerScreenState extends State<TrackerScreen> {
 
   List<Map<String, dynamic>> get periodRows {
     final end = DateTime(month.year, month.month + 1, 0);
+    final query = travel ? '' : search.text.trim().toLowerCase();
     return rows
         .where(
           (row) =>
@@ -136,16 +171,24 @@ class _TrackerScreenState extends State<TrackerScreen> {
                       !DateTime.parse(row['end']).isBefore(month))) &&
               (brand.isEmpty || row['brand'] == brand) &&
               (city.isEmpty || row['city'] == city) &&
-              (asm.isEmpty || row['asmName'] == asm),
+              (asm.isEmpty || row['asmName'] == asm) &&
+              (query.isEmpty ||
+                  ['store', 'brand', 'city'].any(
+                    (key) => (row[key]?.toString() ?? '')
+                        .toLowerCase()
+                        .contains(query),
+                  )),
         )
         .toList();
   }
 
   int get filterCount =>
-      [brand, city, asm].where((value) => value.isNotEmpty).length;
+      [brand, city, asm].where((value) => value.isNotEmpty).length +
+      (!travel && visibilityFullYear ? 1 : 0);
 
   Future<void> showFilters() async {
     var nextBrand = brand, nextCity = city, nextAsm = asm;
+    var nextFullYear = visibilityFullYear;
     Widget field(
       String title,
       String key,
@@ -223,6 +266,14 @@ class _TrackerScreenState extends State<TrackerScreen> {
                           nextCity,
                           (v) => update(() => nextCity = v),
                         ),
+                        if (!travel)
+                          SwitchListTile(
+                            title: const Text('Show full year'),
+                            contentPadding: EdgeInsets.zero,
+                            value: nextFullYear,
+                            onChanged:
+                                (value) => update(() => nextFullYear = value),
+                          ),
                         const SizedBox(height: 20),
                         FilledButton(
                           onPressed: () => Navigator.pop(sheetContext, true),
@@ -232,6 +283,7 @@ class _TrackerScreenState extends State<TrackerScreen> {
                           onPressed:
                               () => update(() {
                                 nextBrand = nextCity = nextAsm = '';
+                                nextFullYear = false;
                               }),
                           child: const Text('Reset filters'),
                         ),
@@ -246,11 +298,43 @@ class _TrackerScreenState extends State<TrackerScreen> {
         brand = nextBrand;
         city = nextCity;
         asm = nextAsm;
+        if (!travel) visibilityFullYear = nextFullYear;
       });
     }
   }
 
   Future<void> open(Map<String, dynamic>? row) async {
+    if (row == null && !canEditCurrentTracker) return;
+    if (row != null && !canEditCurrentTracker) {
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(travel ? '${row['purpose']}' : '${row['store']}'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Dates: ${_dateRange(row)}'),
+              Text('Status: ${row['status']}'),
+              Text('ASM: ${row['asmName']}'),
+              Text('City: ${row['city']}'),
+              if (!travel) ...[
+                Text('Brand: ${row['brand']}'),
+                Text('Channel: ${row['channel'] ?? '—'}'),
+                Text('Visibility: ${row['displayType']}'),
+                Text('Location: ${row['location'] ?? '—'}'),
+              ] else if ((row['purpose'] as String?)?.isNotEmpty == true)
+                Text('Purpose: ${row['purpose']}'),
+            ],
+          ),
+          actions: [TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          )],
+        ),
+      );
+      return;
+    }
     final result = await Navigator.of(context).push<bool>(
       MaterialPageRoute(
         builder:
@@ -267,101 +351,216 @@ class _TrackerScreenState extends State<TrackerScreen> {
     if (result == true && mounted) await load();
   }
 
-  Widget periodControl() => Container(
-    decoration: BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(16),
-      border: Border.all(color: _line),
-    ),
+  Widget periodControl() => TrackerPanel(
     padding: const EdgeInsets.symmetric(horizontal: 4),
     child: Row(
       children: [
-        IconButton(
-          tooltip: 'Previous ${allYear ? 'year' : 'month'}',
-          onPressed:
-              month.year == 1900 && (allYear || month.month == 1)
-                  ? null
-                  : () => changeMonth(
-                    DateTime(
-                      month.year - (allYear ? 1 : 0),
-                      month.month - (allYear ? 0 : 1),
+        if (travel)
+          IconButton(
+            tooltip: 'Previous ${allYear ? 'year' : 'month'}',
+            onPressed:
+                month.year == 1900 && (allYear || month.month == 1)
+                    ? null
+                    : () => changeMonth(
+                      DateTime(
+                        month.year - (allYear ? 1 : 0),
+                        month.month - (allYear ? 0 : 1),
+                      ),
                     ),
-                  ),
-          icon: const Icon(Icons.chevron_left),
-        ),
-        Expanded(
-          child: TextButton.icon(
-            onPressed: pickMonth,
-            icon: const Icon(Icons.calendar_month_outlined, size: 19),
-            label: Text(
-              allYear ? '${month.year}' : DateFormat('MMMM yyyy').format(month),
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 17,
-                color: _ink,
-                fontWeight: FontWeight.w700,
-              ),
-            ),
+            icon: const Icon(Icons.chevron_left),
           ),
-        ),
-        IconButton(
-          tooltip: 'Next ${allYear ? 'year' : 'month'}',
-          onPressed:
-              month.year == 9999 && (allYear || month.month == 12)
-                  ? null
-                  : () => changeMonth(
-                    DateTime(
-                      month.year + (allYear ? 1 : 0),
-                      month.month + (allYear ? 0 : 1),
+        Expanded(
+          child: TextButton(
+            onPressed: pickMonth,
+            style: TextButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              minimumSize: const Size(0, 45),
+            ),
+            child: Row(
+              mainAxisSize: travel ? MainAxisSize.min : MainAxisSize.max,
+              children: [
+                const Icon(
+                  Icons.calendar_month_outlined,
+                  size: 20,
+                  color: loackerAccent,
+                ),
+                const SizedBox(width: 8),
+                Flexible(
+                  fit: travel ? FlexFit.loose : FlexFit.tight,
+                  child: Text(
+                    allYear
+                        ? '${month.year}'
+                        : DateFormat('MMMM yyyy').format(month),
+                    style: const TextStyle(
+                      fontSize: 15,
+                      color: _ink,
+                      fontWeight: FontWeight.w800,
                     ),
                   ),
-          icon: const Icon(Icons.chevron_right),
-        ),
-      ],
-    ),
-  );
-
-  Widget metric(String label, int count, Color color, String value) {
-    final selected = status == value;
-    return Expanded(
-      child: Material(
-        color: selected ? color.withValues(alpha: .09) : Colors.white,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(12),
-          side: BorderSide(color: selected ? color : _line),
-        ),
-        child: InkWell(
-          borderRadius: BorderRadius.circular(12),
-          onTap: () => setState(() => status = selected ? '' : value),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  '$count',
-                  style: TextStyle(
-                    fontSize: 24,
-                    fontWeight: FontWeight.w800,
-                    color: color,
-                  ),
                 ),
-                const SizedBox(height: 4),
-                Text(
-                  label,
-                  style: const TextStyle(
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                    color: _ink,
-                  ),
-                  maxLines: 2,
-                ),
+                if (!travel)
+                  const Icon(Icons.expand_more, size: 18, color: _ink),
               ],
             ),
           ),
         ),
+        if (travel)
+          IconButton(
+            tooltip: 'Next ${allYear ? 'year' : 'month'}',
+            onPressed:
+                month.year == 9999 && (allYear || month.month == 12)
+                    ? null
+                    : () => changeMonth(
+                      DateTime(
+                        month.year + (allYear ? 1 : 0),
+                        month.month + (allYear ? 0 : 1),
+                      ),
+                    ),
+            icon: const Icon(Icons.chevron_right),
+          ),
+      ],
+    ),
+  );
+
+  Widget filtersButton() => TextButton.icon(
+    onPressed: data == null ? null : showFilters,
+    icon: const Icon(Icons.tune_rounded, size: 18),
+    label: Text(filterCount == 0 ? 'Filters' : 'Filters ($filterCount)'),
+    style: TextButton.styleFrom(
+      foregroundColor: loackerAccent,
+      backgroundColor: loackerBlush,
+      disabledBackgroundColor: const Color(0xFFF3EFF1),
+      minimumSize: const Size(0, 46),
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+    ),
+  );
+
+  Widget periodToggle(String label, IconData icon, bool yearly) {
+    final selected = allYear == yearly;
+    return Semantics(
+      selected: selected,
+      child: FilledButton.icon(
+        onPressed: () => showFullYear(yearly),
+        icon: Icon(icon, size: 17),
+        label: Text(label),
+        style: FilledButton.styleFrom(
+          backgroundColor: selected ? loackerAccent : Colors.white,
+          foregroundColor: selected ? Colors.white : _ink,
+          side: BorderSide(color: selected ? loackerAccent : _line),
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(14),
+          ),
+          padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 8),
+          minimumSize: const Size(0, 44),
+        ),
       ),
+    );
+  }
+
+  Widget travelControls() => LayoutBuilder(
+    builder: (context, constraints) {
+      final stackFilter =
+          constraints.maxWidth < 325 ||
+          MediaQuery.textScalerOf(context).scale(14) > 17;
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          periodControl(),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: periodToggle(
+                  'Month',
+                  Icons.calendar_month_outlined,
+                  false,
+                ),
+              ),
+              const SizedBox(width: 6),
+              Expanded(
+                child: periodToggle(
+                  'Full year',
+                  Icons.calendar_view_month,
+                  true,
+                ),
+              ),
+              if (!stackFilter) ...[const SizedBox(width: 8), filtersButton()],
+            ],
+          ),
+          if (stackFilter) ...[const SizedBox(height: 4), filtersButton()],
+        ],
+      );
+    },
+  );
+
+  Widget visibilityControls() => Column(
+    children: [
+      Row(
+        children: [
+          Expanded(child: periodControl()),
+          const SizedBox(width: 8),
+          filtersButton(),
+        ],
+      ),
+      const SizedBox(height: 8),
+      TextField(
+        controller: search,
+        onChanged: (_) => setState(() {}),
+        textInputAction: TextInputAction.search,
+        decoration: InputDecoration(
+          hintText: 'Search by store, brand or city',
+          prefixIcon: const Icon(Icons.search_rounded),
+          suffixIcon:
+              search.text.isEmpty
+                  ? null
+                  : IconButton(
+                    tooltip: 'Clear search',
+                    onPressed: () => setState(search.clear),
+                    icon: const Icon(Icons.close_rounded),
+                  ),
+          filled: true,
+          fillColor: Colors.white,
+          isDense: true,
+          contentPadding: const EdgeInsets.symmetric(vertical: 11),
+          border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(14),
+            borderSide: const BorderSide(color: _line),
+          ),
+        ),
+      ),
+    ],
+  );
+
+  Widget statusTiles(List<Map<String, dynamic>> period) {
+    final displayed = travel ? statuses : statuses.take(3).toList();
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        for (final state in displayed) ...[
+          if (state != displayed.first) const SizedBox(width: 7),
+          Expanded(
+            child: TrackerStatusTile(
+              label: state,
+              count: period.where((row) => row['status'] == state).length,
+              icon: switch (state) {
+                'Planned' => Icons.event_outlined,
+                'Live' => Icons.play_circle_outline_rounded,
+                'Completed' => Icons.check_circle_outline_rounded,
+                _ => Icons.cancel_outlined,
+              },
+              color:
+                  travel && state == 'Completed'
+                      ? _statusColor('Live')
+                      : _statusColor(state),
+              selected: status == state,
+              onTap:
+                  () => setState(() => status = status == state ? '' : state),
+            ),
+          ),
+        ],
+      ],
     );
   }
 
@@ -490,6 +689,167 @@ class _TrackerScreenState extends State<TrackerScreen> {
     ],
   );
 
+  Widget addVisibilityButton({bool outlined = false}) {
+    const icon = Icon(Icons.add_rounded, size: 19);
+    const label = Text('Add Visibility');
+    final add = data == null ? null : () => open(null);
+    if (outlined) {
+      return OutlinedButton.icon(
+        onPressed: add,
+        icon: icon,
+        label: label,
+        style: OutlinedButton.styleFrom(
+          foregroundColor: loackerAccent,
+          side: const BorderSide(color: loackerAccent),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+        ),
+      );
+    }
+    return FilledButton.icon(
+      onPressed: add,
+      icon: icon,
+      label: label,
+      style: FilledButton.styleFrom(
+        backgroundColor: loackerAccent,
+        padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+      ),
+    );
+  }
+
+  Widget travelSummary(List<Map<String, dynamic>> period) {
+    final periodName =
+        allYear ? '${month.year}' : DateFormat.MMMM().format(month);
+    final trips = period.length == 1 ? 'trip' : 'trips';
+    return TrackerPanel(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          OverflowBar(
+            alignment: MainAxisAlignment.spaceBetween,
+            overflowAlignment: OverflowBarAlignment.start,
+            spacing: 8,
+            children: [
+              Text(
+                '${period.length} $trips in $periodName',
+                style: const TextStyle(
+                  color: _ink,
+                  fontWeight: FontWeight.w800,
+                  fontSize: 15,
+                ),
+              ),
+              TextButton(
+                onPressed: () {
+                  final target = scheduleHeading.currentContext;
+                  if (target != null) {
+                    Scrollable.ensureVisible(
+                      target,
+                      duration: const Duration(milliseconds: 250),
+                      alignment: .14,
+                    );
+                  }
+                },
+                style: TextButton.styleFrom(
+                  foregroundColor: loackerAccent,
+                  backgroundColor: const Color(0xFFFFEEF0),
+                  padding: const EdgeInsets.symmetric(horizontal: 9),
+                  minimumSize: const Size(0, 34),
+                  textStyle: const TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text('View Details'),
+                    Icon(Icons.chevron_right, size: 16),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          statusTiles(period),
+        ],
+      ),
+    );
+  }
+
+  Widget resultHeading(int count) => OverflowBar(
+    key: travel ? scheduleHeading : null,
+    alignment: MainAxisAlignment.spaceBetween,
+    overflowAlignment: OverflowBarAlignment.start,
+    spacing: 8,
+    children: [
+      Text(
+        travel ? 'Schedule' : 'Visibility ($count)',
+        style: const TextStyle(
+          color: _ink,
+          fontSize: 19,
+          fontWeight: FontWeight.w800,
+        ),
+      ),
+      if (travel && status.isNotEmpty)
+        TextButton(
+          onPressed: () => setState(() => status = ''),
+          child: const Text('Show all'),
+        ),
+      if (!travel && canEditVisibility) addVisibilityButton(),
+    ],
+  );
+
+  Widget emptyResults() {
+    final filtered = status.isNotEmpty || filterCount > 0;
+    final hasSearch = !travel && search.text.trim().isNotEmpty;
+    final message =
+        hasSearch
+            ? 'No displays match your search. Try another store, brand or city.'
+            : filtered
+            ? 'Try changing the filters.'
+            : travel
+            ? 'Add a trip to start your schedule.'
+            : 'There are no store displays for the selected period.';
+    return TrackerEmptyCard(
+      travel: travel,
+      message: message,
+      action: !travel && canEditVisibility
+          ? addVisibilityButton(outlined: true)
+          : null,
+      secondaryAction:
+          !allYear && rows.isNotEmpty && !hasSearch
+              ? TextButton(
+                onPressed: () => showFullYear(true),
+                child: Text('View all ${rows.length} this year'),
+              )
+              : null,
+    );
+  }
+
+  Widget trackerNavigation() => TrackerPanel(
+    padding: EdgeInsets.zero,
+    child: NavigationBar(
+      height: 62,
+      backgroundColor: Colors.transparent,
+      indicatorColor: loackerBlush,
+      selectedIndex: travel ? 1 : 0,
+      labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+      onDestinationSelected:
+          (index) => changeTracker(index == 0 ? 'visibility' : 'travel'),
+      destinations: const [
+        NavigationDestination(
+          icon: Icon(Icons.storefront_outlined, color: _muted),
+          selectedIcon: Icon(Icons.storefront_rounded, color: loackerAccent),
+          label: 'Store',
+        ),
+        NavigationDestination(
+          icon: Icon(Icons.route_outlined, color: _muted),
+          selectedIcon: Icon(Icons.route_rounded, color: loackerAccent),
+          label: 'Visit',
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final period = periodRows;
@@ -497,240 +857,186 @@ class _TrackerScreenState extends State<TrackerScreen> {
         period
             .where((row) => status.isEmpty || row['status'] == status)
             .toList();
+    final notExecuted =
+        travel
+            ? 0
+            : period.where((row) => row['status'] == 'Not executed').length;
     return Scaffold(
       backgroundColor: _canvas,
       appBar: AppBar(
+        backgroundColor: loackerAccent,
+        foregroundColor: Colors.white,
+        systemOverlayStyle: SystemUiOverlayStyle.light,
+        scrolledUnderElevation: 0,
+        flexibleSpace: const DecoratedBox(
+          decoration: BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFFE4001D), Color(0xFFBD0014)],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+        ),
         title: Text(
-          isAsm
-              ? 'Area Sales Manager'
-              : role == 'HO'
-              ? 'HO'
-              : role == 'BRAND_MANAGER'
-              ? 'Brand Manager'
-              : 'Employee',
+          switch (role) {
+            'ASM' => 'Area Sales Manager',
+            'HO' => 'HO',
+            'BRAND_MANAGER' => 'Brand Manager',
+            _ => 'Employee',
+          },
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w800),
         ),
         actions: [
           IconButton(
             tooltip: 'Refresh',
             onPressed: role.isEmpty ? null : load,
-            icon: const Icon(Icons.refresh),
+            icon: const Icon(Icons.refresh_rounded),
           ),
           IconButton(
             tooltip: 'Log out',
             onPressed: () => context.read<AuthCubit>().logout(),
-            icon: const Icon(Icons.logout),
+            icon: const Icon(Icons.logout_rounded),
           ),
         ],
       ),
       body:
           role.isEmpty
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(
-                onRefresh: load,
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(16, 12, 16, 16),
-                  children: [
-                    Text(
-                      travel ? 'Travel plan' : 'Store visibility',
-                      style: const TextStyle(
-                        fontSize: 24,
-                        fontWeight: FontWeight.w800,
-                        color: _ink,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    periodControl(),
-                    const SizedBox(height: 6),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 4,
-                      crossAxisAlignment: WrapCrossAlignment.center,
-                      children: [
-                        ChoiceChip(
-                          label: const Text('Month'),
-                          selected: !allYear,
-                          onSelected: (_) => setState(() => allYear = false),
-                        ),
-                        ChoiceChip(
-                          label: const Text('Full year'),
-                          selected: allYear,
-                          onSelected: (_) => setState(() => allYear = true),
-                        ),
-                        if (data != null)
-                          TextButton.icon(
-                            onPressed: showFilters,
-                            icon: const Icon(Icons.tune, size: 18),
-                            label: Text(
-                              filterCount == 0
-                                  ? 'Filters'
-                                  : 'Filters ($filterCount)',
+              : ColoredBox(
+                color: const Color(0xFFC50015),
+                child: ClipRRect(
+                  borderRadius: const BorderRadius.vertical(
+                    top: Radius.circular(21),
+                  ),
+                  child: ColoredBox(
+                    color: _canvas,
+                    child: RefreshIndicator(
+                      onRefresh: load,
+                      child: CustomScrollView(
+                        key: PageStorageKey(tracker),
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        keyboardDismissBehavior:
+                            ScrollViewKeyboardDismissBehavior.onDrag,
+                        slivers: [
+                          SliverToBoxAdapter(
+                            child: TrackerHero(travel: travel),
+                          ),
+                          SliverPadding(
+                            padding: const EdgeInsets.fromLTRB(12, 10, 12, 14),
+                            sliver: SliverList.list(
+                              children: [
+                                if (!travel && data != null) ...[
+                                  statusTiles(period),
+                                  if (notExecuted > 0 ||
+                                      status == 'Not executed')
+                                    Align(
+                                      alignment: Alignment.centerLeft,
+                                      child: FilterChip(
+                                        label: Text(
+                                          'Not executed ($notExecuted)',
+                                        ),
+                                        selected: status == 'Not executed',
+                                        onSelected:
+                                            (selected) => setState(
+                                              () =>
+                                                  status =
+                                                      selected
+                                                          ? 'Not executed'
+                                                          : '',
+                                            ),
+                                      ),
+                                    ),
+                                  const SizedBox(height: 10),
+                                ],
+                                if (travel)
+                                  travelControls()
+                                else
+                                  visibilityControls(),
+                                const SizedBox(height: 10),
+                                if (error != null)
+                                  TrackerPanel(
+                                    child: Column(
+                                      children: [
+                                        const Icon(
+                                          Icons.cloud_off_outlined,
+                                          size: 33,
+                                          color: _muted,
+                                        ),
+                                        const SizedBox(height: 8),
+                                        const Text(
+                                          'Could not load activities.',
+                                        ),
+                                        TextButton(
+                                          onPressed: load,
+                                          child: const Text('Try again'),
+                                        ),
+                                      ],
+                                    ),
+                                  )
+                                else if (data == null)
+                                  const Padding(
+                                    padding: EdgeInsets.all(22),
+                                    child: Center(
+                                      child: CircularProgressIndicator(),
+                                    ),
+                                  )
+                                else ...[
+                                  if (travel) ...[
+                                    travelSummary(period),
+                                    const SizedBox(height: 12),
+                                  ],
+                                  resultHeading(visible.length),
+                                  const SizedBox(height: 6),
+                                  if (visible.isEmpty)
+                                    emptyResults()
+                                  else
+                                    for (final row in visible)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          bottom: 6,
+                                        ),
+                                        child: activityCard(row),
+                                      ),
+                                ],
+                              ],
                             ),
                           ),
-                      ],
-                    ),
-                    if (error != null) ...[
-                      const SizedBox(height: 32),
-                      const Icon(
-                        Icons.cloud_off_outlined,
-                        size: 42,
-                        color: _muted,
-                      ),
-                      const SizedBox(height: 8),
-                      const Center(child: Text('Could not load activities.')),
-                      TextButton(
-                        onPressed: load,
-                        child: const Text('Try again'),
-                      ),
-                    ] else if (data == null) ...[
-                      const SizedBox(height: 48),
-                      const Center(child: CircularProgressIndicator()),
-                    ] else ...[
-                      const SizedBox(height: 12),
-                      Text(
-                        '${period.length} ${travel ? 'trips' : 'displays'} in ${allYear ? month.year : DateFormat.MMMM().format(month)}',
-                        style: const TextStyle(
-                          color: _muted,
-                          fontWeight: FontWeight.w600,
-                          fontSize: 13,
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                      Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          for (final state in statuses) ...[
-                            if (state != statuses.first)
-                              const SizedBox(width: 7),
-                            metric(
-                              state,
-                              period
-                                  .where((row) => row['status'] == state)
-                                  .length,
-                              _statusColor(state),
-                              state,
-                            ),
-                          ],
                         ],
                       ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          const Expanded(
-                            child: Text(
-                              'Schedule',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.w800,
-                                color: _ink,
-                              ),
-                            ),
-                          ),
-                          if (status.isNotEmpty)
-                            TextButton(
-                              onPressed: () => setState(() => status = ''),
-                              child: const Text('Show all'),
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 10),
-                      if (visible.isEmpty)
-                        Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 20,
-                            vertical: 14,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: _line),
-                          ),
-                          child: Column(
-                            children: [
-                              Text(
-                                'No ${travel ? 'trips' : 'displays'} found',
-                                style: const TextStyle(
-                                  fontSize: 17,
-                                  fontWeight: FontWeight.w700,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              Text(
-                                status.isNotEmpty || filterCount > 0
-                                    ? 'Try changing the filters.'
-                                    : 'Add a $activity to start your schedule.',
-                                textAlign: TextAlign.center,
-                                style: const TextStyle(
-                                  color: _muted,
-                                  fontSize: 13,
-                                ),
-                              ),
-                              if (!allYear && rows.isNotEmpty)
-                                TextButton(
-                                  onPressed:
-                                      () => setState(() => allYear = true),
-                                  child: Text(
-                                    'View all ${rows.length} this year',
-                                  ),
-                                ),
-                            ],
-                          ),
-                        )
-                      else
-                        for (final row in visible)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 10),
-                            child: activityCard(row),
-                          ),
-                    ],
-                  ],
+                    ),
+                  ),
                 ),
               ),
       bottomNavigationBar:
-          role.isEmpty
+          role.isEmpty || !canSeeStoreAndVisitTabs
               ? null
-              : Material(
-                color: Colors.white,
-                elevation: 5,
-                child: SafeArea(
-                  top: false,
+              : SafeArea(
+                top: false,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 4, 10, 6),
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      if (data != null)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
-                          child: SizedBox(
-                            width: double.infinity,
-                            child: FilledButton.icon(
-                              onPressed: () => open(null),
-                              icon: const Icon(Icons.add),
-                              label: Text(
-                                travel ? 'Plan a trip' : 'Add display',
-                              ),
+                      if (travel && canEditTravel && data != null) ...[
+                        FilledButton.icon(
+                          onPressed: () => open(null),
+                          icon: const Icon(Icons.add_rounded, size: 21),
+                          label: const Text('Plan a Trip'),
+                          style: FilledButton.styleFrom(
+                            backgroundColor: loackerAccent,
+                            minimumSize: const Size(0, 45),
+                            textStyle: const TextStyle(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w800,
                             ),
                           ),
                         ),
-                      if (canUseTravel)
-                        NavigationBar(
-                          height: 66,
-                          selectedIndex: travel ? 0 : 1,
-                          onDestinationSelected:
-                              (index) => changeTracker(
-                                index == 0 ? 'travel' : 'visibility',
-                              ),
-                          destinations: const [
-                            NavigationDestination(
-                              icon: Icon(Icons.route_outlined),
-                              selectedIcon: Icon(Icons.route),
-                              label: 'Travel',
-                            ),
-                            NavigationDestination(
-                              icon: Icon(Icons.storefront_outlined),
-                              selectedIcon: Icon(Icons.storefront),
-                              label: 'Visibility',
-                            ),
-                          ],
-                        ),
+                        const SizedBox(height: 5),
+                      ],
+                      trackerNavigation(),
                     ],
                   ),
                 ),
