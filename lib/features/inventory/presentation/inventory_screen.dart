@@ -491,7 +491,10 @@ class _InventoryScreenState extends State<InventoryScreen> {
                                   'Back Office',
                                   style: TextStyle(fontWeight: FontWeight.w700),
                                 ),
-                              _BackOfficeStock(product: product),
+                              _BackOfficeStock(
+                                product: product,
+                                imageUrl: imageUrl,
+                              ),
                               const SizedBox(height: 8),
                               Row(
                                 children: [
@@ -601,9 +604,10 @@ class _StockPill extends StatelessWidget {
 }
 
 class _BackOfficeStock extends StatelessWidget {
-  const _BackOfficeStock({required this.product});
+  const _BackOfficeStock({required this.product, this.imageUrl});
 
   final InventoryProduct product;
+  final String? imageUrl;
 
   @override
   Widget build(BuildContext context) {
@@ -612,6 +616,7 @@ class _BackOfficeStock extends StatelessWidget {
       label: 'Pcs',
       value: number.format(product.looseUnits),
       open: true,
+      imageUrl: imageUrl,
     );
     if (product.unitsPerBox == null) return loose;
     final carton = _StockTile(
@@ -645,11 +650,13 @@ class _StockTile extends StatelessWidget {
     required this.label,
     required this.value,
     this.open = false,
+    this.imageUrl,
   });
 
   final String label;
   final String value;
   final bool open;
+  final String? imageUrl;
 
   @override
   Widget build(BuildContext context) => Semantics(
@@ -665,6 +672,19 @@ class _StockTile extends StatelessWidget {
           ExcludeSemantics(
             child: SizedBox(width: 21, child: _CartonImage(open: open)),
           ),
+          if (open && imageUrl != null) ...[
+            const SizedBox(width: 4),
+            ExcludeSemantics(
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(5),
+                child: LoackerProductImage(
+                  imageUrl: imageUrl,
+                  size: 24,
+                  fit: BoxFit.contain,
+                ),
+              ),
+            ),
+          ],
           const SizedBox(width: 4),
           Expanded(
             child: Text(
