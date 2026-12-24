@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:go_router/go_router.dart';
 import 'package:intl/intl.dart';
 import 'package:uuid/uuid.dart';
 
@@ -23,6 +24,9 @@ class InventoryScreen extends StatefulWidget {
 }
 
 class _InventoryScreenState extends State<InventoryScreen> {
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  var _stockFilter = _StockFilter.all;
   late final InventorySync _sync;
   late final StreamSubscription<void> _changes;
   late Future<InventoryState> _inventory;
@@ -46,6 +50,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
 
   @override
   void dispose() {
+    _search.dispose();
+    _searchFocus.dispose();
     _scheduleRefresh?.cancel();
     unawaited(_changes.cancel());
     super.dispose();
@@ -108,8 +114,8 @@ class _InventoryScreenState extends State<InventoryScreen> {
         widget.productId != null
             ? 'Inventory'
             : widget.backOffice
-            ? 'Back office'
-            : 'Kiosk',
+            ? 'Back Office Stock'
+            : 'Kiosk Stock',
     child: FutureBuilder<InventoryState>(
       future: _inventory,
       builder: (context, snapshot) {
@@ -140,12 +146,22 @@ class _InventoryScreenState extends State<InventoryScreen> {
         }
         final entries = state!.entries;
         final productId = widget.productId;
-        final products = inventory.products.where(
-          (item) =>
-              productId == null
-                  ? !widget.backOffice || item.hasBackOfficeStock
-                  : item.id == productId,
-        );
+        final query = _search.text.trim().toLowerCase();
+        final products = inventory.products.where((item) {
+          if (productId != null) return item.id == productId;
+          if (widget.backOffice && !item.hasBackOfficeStock) return false;
+          if (!item.name.toLowerCase().contains(query) &&
+              !item.sku.toLowerCase().contains(query)) {
+            return false;
+          }
+          final quantity =
+              widget.backOffice ? _officeTotal(item) : item.kioskStock;
+          return switch (_stockFilter) {
+            _StockFilter.all => true,
+            _StockFilter.inStock => quantity > 0,
+            _StockFilter.outOfStock => quantity == 0,
+          };
+        });
         final orderedProducts = [
           ...products.where((product) => product.isMini),
           ...products.where((product) => !product.isMini),
@@ -181,13 +197,17 @@ class _InventoryScreenState extends State<InventoryScreen> {
                             ),
                   ),
                 ),
-              if (productId == null) _stockLocationCard(inventory),
+              if (productId == null) ...[
+                _stockLocationCard(),
+                const SizedBox(height: 14),
+                _searchBar(),
+              ],
               const SizedBox(height: 12),
               if (orderedProducts.isEmpty)
                 LoackerCard(
                   child: Text(
                     productId == null
-                        ? 'No products available.'
+                        ? 'No products match this view.'
                         : 'This product is no longer available at your kiosk.',
                   ),
                 ),
@@ -206,63 +226,121 @@ class _InventoryScreenState extends State<InventoryScreen> {
     ),
   );
 
+  int _officeTotal(InventoryProduct product) =>
+      product.boxes * (product.unitsPerBox ?? 0) + product.looseUnits;
+
+  Widget _searchBar() => Row(
+    children: [
+      Expanded(
+        child: TextField(
+          controller: _search,
+          focusNode: _searchFocus,
+          onChanged: (_) => setState(() {}),
+          decoration: InputDecoration(
+            hintText: 'Search product…',
+            prefixIcon: const Icon(Icons.search_rounded),
+            suffixIcon:
+                _search.text.isEmpty
+                    ? null
+                    : IconButton(
+                      tooltip: 'Clear search',
+                      onPressed: () => setState(_search.clear),
+                      icon: const Icon(Icons.close_rounded),
+                    ),
+            filled: true,
+            fillColor: const Color(0xFFF7F7FA),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+            isDense: true,
+          ),
+        ),
+      ),
+      const SizedBox(width: 10),
+      PopupMenuButton<_StockFilter>(
+        tooltip: 'Filter by stock',
+        initialValue: _stockFilter,
+        onSelected: (filter) => setState(() => _stockFilter = filter),
+        style: IconButton.styleFrom(
+          backgroundColor: loackerBlush,
+          foregroundColor: loackerRed,
+        ),
+        icon: Icon(
+          _stockFilter == _StockFilter.all
+              ? Icons.filter_alt_outlined
+              : Icons.filter_alt_rounded,
+        ),
+        itemBuilder:
+            (_) => const [
+              PopupMenuItem(
+                value: _StockFilter.all,
+                child: Text('All products'),
+              ),
+              PopupMenuItem(
+                value: _StockFilter.inStock,
+                child: Text('In stock'),
+              ),
+              PopupMenuItem(
+                value: _StockFilter.outOfStock,
+                child: Text('Out of stock'),
+              ),
+            ],
+      ),
+    ],
+  );
+
   Widget _lockBadge(InventorySnapshot inventory) {
     final date = inventory.schedule.nextUpdateDate;
     final label =
         inventory.schedule.frequency == 'WEEKLY'
             ? DateFormat('EEEE').format(date)
             : DateFormat('d MMM').format(date);
-    return Container(
-      width: 118,
-      padding: const EdgeInsets.symmetric(horizontal: 3, vertical: 2),
-      color: Colors.white,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(height: 1.5, color: loackerRed),
-          Padding(
-            padding: const EdgeInsets.symmetric(vertical: 2),
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              alignment: Alignment.centerLeft,
-              child: Text(
-                'SEAL TO ${label.toUpperCase()}',
-                maxLines: 1,
+    return IgnorePointer(
+      child: Container(
+        width: 112,
+        height: 24,
+        decoration: BoxDecoration(
+          color: loackerAccent,
+          borderRadius: BorderRadius.circular(4),
+          boxShadow: const [
+            BoxShadow(color: Color(0x33000000), blurRadius: 3, offset: Offset(0, 1)),
+          ],
+        ),
+        alignment: Alignment.center,
+        child: FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.lock_rounded, size: 11, color: Colors.white),
+              const SizedBox(width: 4),
+              Text(
+                label.toUpperCase(),
                 style: const TextStyle(
-                  color: loackerRed,
-                  fontFamily: 'sans-serif-condensed',
+                  color: Colors.white,
                   fontWeight: FontWeight.w900,
-                  fontSize: 14,
-                  letterSpacing: 0.35,
-                  height: 1.05,
+                  fontSize: 9,
+                  letterSpacing: .6,
                 ),
               ),
-            ),
+            ],
           ),
-          Container(height: 1.5, color: loackerRed),
-        ],
+        ),
       ),
     );
   }
 
-  Widget _stockLocationCard(InventorySnapshot inventory) => LoackerCard(
-    padding: const EdgeInsets.all(8),
-    child: ClipRRect(
-      borderRadius: BorderRadius.circular(11),
+  Widget _stockLocationCard() => ClipRRect(
+    borderRadius: BorderRadius.circular(16),
+    child: AspectRatio(
+      aspectRatio: 3.75,
       child: Image.asset(
         widget.backOffice
             ? 'assets/illustrations/inventory_back_office.png'
             : 'assets/illustrations/inventory_kiosk_v2.png',
-        width: double.infinity,
-        height: 88,
         fit: BoxFit.cover,
-        cacheWidth: 1080,
         semanticLabel:
             widget.backOffice
-                ? 'Mall stockroom with cartons on shelves'
-                : 'Mall kiosk with bins of wrapped snacks',
-        errorBuilder: (_, _, _) => const SizedBox.shrink(),
+                ? 'Stockroom shelves with cartons'
+                : 'Kiosk display with bins of wrapped snacks',
       ),
     ),
   );
@@ -283,200 +361,279 @@ class _InventoryScreenState extends State<InventoryScreen> {
             entry.product.id == product.id)
           entry.balance,
     };
-    final backOfficeBalances = {
+    final officeBalances = {
       if (product.unitsPerBox != null) InventoryBalance.boxes,
       InventoryBalance.loose,
     }..removeAll(pending);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: LoackerCard(
-        clipBehavior: Clip.none,
-        child: Stack(
-          clipBehavior: Clip.none,
-          children: [
-            Padding(
-              padding: EdgeInsets.only(top: inventory.canUpdate ? 0 : 32),
-              child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.all(6),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFAF6F3),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: LoackerProductImage(
-                    imageUrl: imageUrl,
-                    size: 44,
-                    fit: BoxFit.contain,
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        product.name,
-                        style: Theme.of(
-                          context,
-                        ).textTheme.titleMedium?.copyWith(
-                          color: loackerInk,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                      if (product.sku.isNotEmpty) ...[
-                        const SizedBox(height: 2),
-                        Text(
-                          product.sku,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ],
-            ),
-            if (showDetail || !widget.backOffice) ...[
-              const SizedBox(height: 8),
-              Row(
-                children: [
-                  Expanded(
-                    child: _StockTile(
-                      label: 'Kiosk stock',
-                      value:
-                          'Pcs: ${NumberFormat.decimalPattern('en_IN').format(product.kioskStock)}',
-                      image: const Icon(
-                        Icons.storefront_outlined,
-                        size: 23,
-                        color: loackerRed,
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  TextButton.icon(
-                    onPressed:
-                        !inventory.canUpdate ||
-                                pending.contains(InventoryBalance.kiosk)
-                            ? null
-                            : () => _edit(inventory, product, {
-                              InventoryBalance.kiosk,
-                            }, imageUrl: imageUrl),
-                    icon: const Icon(Icons.edit_outlined, size: 16),
-                    label: const Text('Edit'),
-                  ),
-                ],
-              ),
-            ],
-            if (showBackOffice) ...[
-              const SizedBox(height: 12),
-              if (showDetail) ...[
-                const Text(
-                  'Back office',
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 6),
-              ],
-              _BackOfficeStock(product: product, imageUrl: imageUrl),
-              const SizedBox(height: 8),
-              Align(
-                alignment: Alignment.centerRight,
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: loackerRed,
-                    side: const BorderSide(color: Color(0xFFEBC4C1)),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(10),
-                    ),
-                  ),
-                  onPressed:
-                      !inventory.canUpdate || backOfficeBalances.isEmpty
-                          ? null
-                          : () => _edit(
-                            inventory,
-                            product,
-                            backOfficeBalances,
-                            imageUrl: imageUrl,
-                          ),
-                  icon: const Icon(Icons.edit_outlined, size: 16),
-                  label: const Text('Edit'),
-                ),
-              ),
-            ],
-              ],
-            ),
-            ),
-            if (!inventory.canUpdate)
-              Positioned(
-                left: -20,
-                top: 15,
-                child: Transform.rotate(
-                  angle: -0.78,
-                  alignment: Alignment.center,
-                  child: _lockBadge(inventory),
-                ),
-              ),
-          ],
+    final editKiosk =
+        inventory.canUpdate && !pending.contains(InventoryBalance.kiosk);
+    final editOffice = inventory.canUpdate && officeBalances.isNotEmpty;
+    final number = NumberFormat.decimalPattern('en_IN');
+    final textTheme = Theme.of(context).textTheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 10),
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(
+        gradient: const LinearGradient(
+          colors: [Colors.white, Color(0xFFFFF2F4)],
+          begin: Alignment.topCenter,
+          end: Alignment.bottomRight,
         ),
+        border: Border.all(color: const Color(0xFFF1CCD2)),
+        borderRadius: BorderRadius.circular(16),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x100F0004),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: Stack(
+        children: [
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final imageSize =
+                  (constraints.maxWidth * .24).clamp(54.0, 104.0).toDouble();
+              return Padding(
+                padding: const EdgeInsets.all(12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(4),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFFEDF0),
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: LoackerProductImage(
+                        imageUrl: imageUrl,
+                        size: imageSize,
+                        fit: BoxFit.contain,
+                      ),
+                    ),
+                    const SizedBox(width: 9),
+                    Expanded(
+                      child: Container(
+                        padding: const EdgeInsets.only(left: 9),
+                        decoration: const BoxDecoration(
+                          border: Border(
+                            left: BorderSide(color: Color(0xFFF1CCD2)),
+                          ),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        product.name,
+                                        maxLines: 2,
+                                        softWrap: true,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: textTheme.titleMedium?.copyWith(
+                                          color: loackerInk,
+                                          fontWeight: FontWeight.w800,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                if (!widget.backOffice)
+                                  IconButton(
+                                    tooltip: 'Edit kiosk stock',
+                                    style: IconButton.styleFrom(
+                                      foregroundColor: loackerRed,
+                                      backgroundColor: loackerBlush,
+                                      visualDensity: VisualDensity.compact,
+                                      padding: const EdgeInsets.all(8),
+                                      minimumSize: const Size(38, 38),
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      disabledBackgroundColor: const Color(
+                                        0xFFF9E9EB,
+                                      ),
+                                    ),
+                                    onPressed:
+                                        editKiosk
+                                            ? () => _edit(inventory, product, {
+                                              InventoryBalance.kiosk,
+                                            }, imageUrl: imageUrl)
+                                            : null,
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 19,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                            if (!widget.backOffice) ...[
+                              const SizedBox(height: 8),
+                              _StockPill(
+                                icon: Icons.storefront_outlined,
+                                label: 'Stock',
+                                value:
+                                    'Pcs: ${number.format(product.kioskStock)}',
+                              ),
+                            ],
+                            if (showBackOffice) ...[
+                              const SizedBox(height: 9),
+                              if (showDetail)
+                                const Text(
+                                  'Back Office',
+                                  style: TextStyle(fontWeight: FontWeight.w700),
+                                ),
+                              _BackOfficeStock(product: product),
+                              const SizedBox(height: 8),
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: _StockPill(
+                                      icon: Icons.bar_chart_rounded,
+                                      label: 'Total',
+                                      value:
+                                          '${number.format(_officeTotal(product))} pcs',
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  OutlinedButton.icon(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: loackerRed,
+                                      side: const BorderSide(
+                                        color: Color(0xFFF1CCD2),
+                                      ),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 9,
+                                      ),
+                                      visualDensity: VisualDensity.compact,
+                                    ),
+                                    onPressed:
+                                        editOffice
+                                            ? () => _edit(
+                                              inventory,
+                                              product,
+                                              officeBalances,
+                                              imageUrl: imageUrl,
+                                            )
+                                            : null,
+                                    icon: const Icon(
+                                      Icons.edit_outlined,
+                                      size: 15,
+                                    ),
+                                    label: const Text('Edit'),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+          if (!inventory.canUpdate)
+            Positioned(
+              left: -25,
+              top: 15,
+              child: Transform.rotate(
+                angle: -.58,
+                child: _lockBadge(inventory),
+              ),
+            ),
+        ],
       ),
     );
   }
 }
 
+enum _StockFilter { all, inStock, outOfStock }
+
+class _StockPill extends StatelessWidget {
+  const _StockPill({
+    required this.icon,
+    required this.label,
+    required this.value,
+  });
+
+  final IconData icon;
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+    decoration: BoxDecoration(
+      color: loackerBlush,
+      borderRadius: BorderRadius.circular(12),
+    ),
+    child: Wrap(
+      spacing: 6,
+      runSpacing: 3,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Icon(icon, color: loackerRed, size: 17),
+        Text(
+          label,
+          style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+        ),
+        Text(
+          value,
+          style: const TextStyle(
+            color: loackerRed,
+            fontSize: 14,
+            fontWeight: FontWeight.w900,
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class _BackOfficeStock extends StatelessWidget {
-  const _BackOfficeStock({required this.product, this.imageUrl});
+  const _BackOfficeStock({required this.product});
 
   final InventoryProduct product;
-  final String? imageUrl;
 
   @override
   Widget build(BuildContext context) {
-    final capacity = product.unitsPerBox;
     final number = NumberFormat.decimalPattern('en_IN');
     final loose = _StockTile(
-      label: 'Loose pieces',
-      value: '${number.format(product.looseUnits)} pcs',
-      image: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const _CartonImage(open: true),
-          const SizedBox(width: 4),
-          LoackerProductImage(
-            imageUrl: imageUrl,
-            size: 28,
-            fit: BoxFit.contain,
-          ),
-        ],
-      ),
+      label: 'Pcs',
+      value: number.format(product.looseUnits),
+      open: true,
     );
-    if (capacity == null) return loose;
-
+    if (product.unitsPerBox == null) return loose;
     final carton = _StockTile(
       label: 'Cartons',
       value: number.format(product.boxes),
-      image: const _CartonImage(open: false),
     );
     return LayoutBuilder(
       builder: (context, constraints) {
-        const gap = 8.0;
-        if (constraints.maxWidth < 240 ||
-            MediaQuery.textScalerOf(context).scale(14) > 21) {
+        const gap = 6.0;
+        if (constraints.maxWidth <
+            MediaQuery.textScalerOf(context).scale(165)) {
           return Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [carton, const SizedBox(height: gap), loose],
           );
         }
-        return IntrinsicHeight(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(child: carton),
-              const SizedBox(width: gap),
-              Expanded(child: loose),
-            ],
-          ),
+        return Row(
+          children: [
+            Expanded(child: carton),
+            const SizedBox(width: gap),
+            Expanded(child: loose),
+          ],
         );
       },
     );
@@ -487,53 +644,44 @@ class _StockTile extends StatelessWidget {
   const _StockTile({
     required this.label,
     required this.value,
-    required this.image,
+    this.open = false,
   });
 
   final String label;
   final String value;
-  final Widget image;
+  final bool open;
 
   @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.all(10),
+  Widget build(BuildContext context) => Semantics(
+    label: '$label: $value',
+    child: Container(
+      padding: const EdgeInsets.all(6),
       decoration: BoxDecoration(
-        color: const Color(0xFFFAF6F3),
-        border: Border.all(color: const Color(0xFFF0E5DF)),
-        borderRadius: BorderRadius.circular(12),
+        color: const Color(0xFFFFEDF0),
+        borderRadius: BorderRadius.circular(10),
       ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
+      child: Row(
         children: [
-          Row(
-            children: [
-              ExcludeSemantics(child: image),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  label,
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: const Color(0xFF645951),
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-              ),
-            ],
+          ExcludeSemantics(
+            child: SizedBox(width: 21, child: _CartonImage(open: open)),
           ),
-          const SizedBox(height: 6),
-          Text(
-            value,
-            style: theme.textTheme.titleLarge?.copyWith(
-              color: loackerInk,
-              fontWeight: FontWeight.w700,
+          const SizedBox(width: 4),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                color: open ? loackerRed : loackerInk,
+                fontSize: 14,
+                fontWeight: FontWeight.w900,
+              ),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
             ),
           ),
         ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 class _CartonImage extends StatelessWidget {
