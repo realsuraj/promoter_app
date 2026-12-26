@@ -16,7 +16,7 @@ Increase the build number and set the user-facing version in `pubspec.yaml`. Pus
 .\scripts\publish-android-release.ps1 -Notes 'Describe the changes in this release.'
 ```
 
-The script verifies the APK certificate and version, then compares it with the signed APKs from earlier GitHub Releases. It uploads a patch for each earlier build when the patch is smaller and reconstructs the new signed APK byte for byte. It also publishes `Promoter-Presence.apk` for first installs and manual recovery. Keep the signing key private and backed up. Future APKs must use the same signing identity for existing installations to accept the update.
+The script verifies the APK certificate and version, then compares it with the signed APK from the latest published GitHub Release. It uploads one incremental patch if it is smaller than the full APK and reconstructs the new signed APK byte for byte. It also publishes `Promoter-Presence.apk` for first installs, older builds and manual recovery. Keep the signing key private and backed up. Future APKs must use the same signing identity for existing installations to accept the update.
 
 ## Connect to the Java backend
 

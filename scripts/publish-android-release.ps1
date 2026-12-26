@@ -65,18 +65,19 @@ try {
     $asset = Join-Path (Split-Path $apk) 'Promoter-Presence.apk'
     Copy-Item -LiteralPath $apk -Destination $asset -Force
     $assets = @($asset)
-    $previousReleases = gh api --paginate "repos/$repository/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name as $tag | .assets[] | [$tag, .name, .digest] | @tsv'
-    if ($LASTEXITCODE -ne 0) { throw 'Could not discover previous APKs for incremental updates.' }
-
-    $patchDirectory = 'build/promoter-release'
-    New-Item -ItemType Directory -Path $patchDirectory -Force | Out-Null
-    foreach ($entry in $previousReleases) {
-        $baseTag, $assetName, $digest = $entry -split "`t", 3
-        if ($assetName -ne 'Promoter-Presence.apk') { continue }
-        if ($baseTag -notmatch '^v\d+\.\d+\.\d+\+([1-9]\d*)$' -or [long]$Matches[1] -ge $build) { continue }
+    # Only the latest published APK gets an incremental patch. Older builds use the full APK.
+    if ($latest) {
+        $baseTag = $latest
+        if ($baseTag -notmatch '^v\d+\.\d+\.\d+\+([1-9]\d*)$' -or [long]$Matches[1] -ge $build) {
+            throw "Invalid incremental update base: $baseTag."
+        }
         $baseBuild = $Matches[1]
+        $digest = gh api "repos/$repository/releases/tags/$baseTag" --jq '.assets[] | select(.name == "Promoter-Presence.apk") | .digest'
+        if ($LASTEXITCODE -ne 0) { throw "Could not discover the APK for $baseTag." }
         if ($digest -notmatch '^sha256:([a-f0-9]{64})$') { throw "Missing APK checksum for $baseTag." }
         $baseHash = $Matches[1]
+        $patchDirectory = 'build/promoter-release'
+        New-Item -ItemType Directory -Path $patchDirectory -Force | Out-Null
         $baseApk = Join-Path $patchDirectory "$baseTag.apk"
         if (!(Test-Path -LiteralPath $baseApk) -or (Get-FileHash -LiteralPath $baseApk).Hash -ne $baseHash) {
             gh release download $baseTag --repo $repository --pattern 'Promoter-Presence.apk' --output $baseApk --clobber
@@ -150,7 +151,17 @@ try {
     $uploaded = @(Get-ReleaseAssets $release.id)
     $stalePatches = @($uploaded | Where-Object { $_.name -like 'Promoter-Presence-from-*.patch' -and !$expectedAssets.ContainsKey($_.name) })
     if ($stalePatches.Count -gt 0) {
-        throw 'The draft contains obsolete patches from an earlier attempt. Remove those draft assets before publishing.'
+        $isDraft = gh api "repos/$repository/releases/$($release.id)" --jq '.draft'
+        if ($LASTEXITCODE -ne 0 -or $isDraft -ne 'true') { throw 'Obsolete patches can only be removed from a draft release.' }
+    }
+    foreach ($stalePatch in $stalePatches) {
+        Write-Host "Removing obsolete patch from draft: $($stalePatch.name)"
+        gh release delete-asset $tag $stalePatch.name --repo $repository --yes
+        if ($LASTEXITCODE -ne 0) { throw "Could not remove obsolete draft patch $($stalePatch.name)." }
+    }
+    $uploaded = @(Get-ReleaseAssets $release.id)
+    if ($uploaded | Where-Object { $_.name -like 'Promoter-Presence-from-*.patch' -and !$expectedAssets.ContainsKey($_.name) }) {
+        throw 'The release draft still contains obsolete patches.'
     }
     foreach ($name in $expectedAssets.Keys) {
         if (!($uploaded | Where-Object { $_.name -eq $name -and $_.state -eq 'uploaded' -and $_.digest -eq $expectedAssets[$name] })) {
