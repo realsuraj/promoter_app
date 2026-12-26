@@ -41,7 +41,13 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The Android release build failed.' }
     $apk = 'build/app/outputs/flutter-apk/app-release.apk'
     $certificates = & (Join-Path $buildTools.FullName 'apksigner.bat') verify --print-certs $apk
-    if ($LASTEXITCODE -ne 0 -or $certificates -notcontains "Signer #1 certificate SHA-256 digest: $fingerprint") {
+    $verificationExitCode = $LASTEXITCODE
+    $signerFingerprints = @($certificates | ForEach-Object {
+        if ($_ -match '^\s*(?:Signer #\d+|V\d+(?:\.\d+)? Signer(?: #\d+)?):? certificate SHA-256 digest:\s*([0-9a-f]{64})\s*$') {
+            $Matches[1]
+        }
+    } | Sort-Object -Unique)
+    if ($verificationExitCode -ne 0 -or $signerFingerprints.Count -ne 1 -or $signerFingerprints[0] -ne $fingerprint) {
         throw 'The APK must use the existing Promoter Presence signing key.'
     }
     $metadata = & (Join-Path $buildTools.FullName 'aapt.exe') dump badging $apk
