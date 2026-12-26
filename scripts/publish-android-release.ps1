@@ -72,8 +72,18 @@ try {
             throw "Invalid incremental update base: $baseTag."
         }
         $baseBuild = $Matches[1]
-        $digest = gh api "repos/$repository/releases/tags/$baseTag" --jq '.assets[] | select(.name == "Promoter-Presence.apk") | .digest'
+        # Use the release listing and match the tag in PowerShell. This avoids URL encoding
+        # of the build-number separator (+) and nested quotes in native-command arguments.
+        $previousAssets = gh api --paginate "repos/$repository/releases?per_page=100" --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name as $tag | .assets[] | [$tag, .name, .digest] | @tsv'
         if ($LASTEXITCODE -ne 0) { throw "Could not discover the APK for $baseTag." }
+        $digest = $null
+        foreach ($entry in $previousAssets) {
+            $assetTag, $assetName, $assetDigest = $entry -split "`t", 3
+            if ($assetTag -eq $baseTag -and $assetName -eq 'Promoter-Presence.apk') {
+                $digest = $assetDigest
+                break
+            }
+        }
         if ($digest -notmatch '^sha256:([a-f0-9]{64})$') { throw "Missing APK checksum for $baseTag." }
         $baseHash = $Matches[1]
         $patchDirectory = 'build/promoter-release'
